@@ -3,6 +3,29 @@
 Jedno wysłanie pliku uruchamia kolejno analizę każdej wskazanej oferty i generowanie CV. Wyniki trafiają do zwykłej Historii. Poniższe polecenia wklejaj do **tej samej karty terminala zsh**; nie zapisuj hasła w poleceniach ani plikach. Nie wymagają `watch`, którego macOS domyślnie nie dostarcza.
 
 ## Automatyzacja skryptem batch_api.py
+Jeżeli masz repozytorium i jego `.venv` na VPS, najkrótsza opcja to:
+
+```bash
+.venv/bin/python scripts/submit_cv_urls.py --base https://cv.banas.dev /ścieżka/do/oferty.txt
+```
+
+Sprawdź adres własnej instancji przed wpisaniem hasła. Skrypt zapyta o login
+i hasło, użyje ciasteczek tylko w pamięci, zleci jedną paczkę z domyślnym
+modelem Ollamy i motywem ATS Classic, po czym poda adres postępu. Identyczny
+plik i opcje używają tego samego klucza idempotencji. To generowanie CV,
+nie wysyłka do pracodawców. Dla wdrożeń sprzed obsługi `allow_fallback`
+upewnij się, że fallback do zewnętrznego providera jest wyłączony.
+
+### Pobranie wcześniej przygotowanej paczki ZIP
+
+Jeżeli administrator umieści gotowy plik `cv-package.zip` w katalogu
+danych właściciela, zalogowany właściciel zobaczy w Historii przycisk
+**Pobierz paczkę CV (ZIP)**. Ten sam plik zwraca `GET /api/cv-package`
+z ciasteczkiem bieżącej sesji. Konto demo nie ma do niego dostępu.
+Archiwum trzymaj poza repozytorium i `static/`, z prawem odczytu tylko
+dla użytkownika procesu. To pobranie gotowego pliku, nie automatyczne
+pakowanie wyników z API.
+
 Skrypt [`scripts/batch_api.py`](../scripts/batch_api.py) wysyła paczki i monitoruje postęp. Nie loguje automatycznie ani nie pobiera CV.
 
 **Wymagania:**

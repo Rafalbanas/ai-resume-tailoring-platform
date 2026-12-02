@@ -8,6 +8,7 @@ from app.models.job import JobExtraction
 from app.services.job_extractors.base import BaseExtractor, ExtractionCandidate
 from app.services.job_extractors.deadline import html_deadlines, same_posting
 from app.services.job_extractors.eldorado import EldoradoExtractor
+from app.services.job_extractors.employer_sites import AllstarsitExtractor, DagmaExtractor
 from app.services.job_extractors.fetcher import JobFetchError, SafeHttpFetcher
 from app.services.job_extractors.generic import GenericHtmlExtractor
 from app.services.job_extractors.jsonld import JsonLdExtractor
@@ -59,6 +60,8 @@ class JobExtractorService:
             PracujExtractor(),
             TheProtocolExtractor(),
             EldoradoExtractor(),
+            DagmaExtractor(),
+            AllstarsitExtractor(),
         )
         self.generic = GenericHtmlExtractor()
 
