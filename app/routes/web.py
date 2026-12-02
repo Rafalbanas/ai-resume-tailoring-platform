@@ -949,6 +949,24 @@ async def reset_resume(request: Request, slug: str, csrf_token: Annotated[str, F
     return RedirectResponse(f"/preview/{slug}", status_code=303)
 
 
+def _ready_cv_package(request: Request):
+    settings = request.app.state.settings
+    path = settings.data_dir / "cv-package.zip"
+    if not settings.demo_mode and not path.is_symlink() and path.is_file():
+        return path
+    return None
+
+
+@router.get("/api/cv-package", response_class=FileResponse)
+async def download_cv_package(request: Request):
+    guard(request)
+    path = _ready_cv_package(request)
+    if path is None:
+        raise HTTPException(404, "CV package not found")
+    return FileResponse(path, filename="cv-package.zip", media_type="application/zip",
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
 @router.get("/history", response_class=HTMLResponse)
 async def history(request: Request):
     guard(request)
@@ -957,7 +975,7 @@ async def history(request: Request):
         request.app.state.storage.history(), request.app.state.storage.analysis_history())
     return request.app.state.templates.TemplateResponse(
         request=request, name="history.html", context=context(request, rows=rows, analyses=analyses,
-                                                             history_batches=batches)
+                                                             history_batches=batches, ready_cv_package=bool(_ready_cv_package(request)))
     )
 
 

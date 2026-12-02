@@ -73,7 +73,7 @@ _CANDIDATE_MANDATE = re.compile(
 
 
 def employer_offer_context(text: str) -> bool:
-    """Literal offered compensation is not a candidate salary expectation.
+    """Classify literal employer announcements, not candidate requirements.
 
     A mixed paragraph with an actual candidate mandate must still be assessed;
     merely mentioning experience in a pay scale is not such a mandate.
@@ -81,6 +81,13 @@ def employer_offer_context(text: str) -> bool:
     line = clean_source_line(text)
     if re.search(r'\b(?:you\s+must|candidate\s+must|must\s+have|wymagamy)\b', line, re.I):
         return False
+    if re.fullmatch(
+        r'(?:hybrid role based in (?:our|the) [\w .’\'-]+ office|'
+        r'(?:during onboarding(?: and training)?:\s*)?'
+        r'\d+(?:[–-]\d+)? days? per week (?:in (?:the|our) office|on[ -]?site))[:.]?',
+        line, re.I,
+    ):
+        return True
     return bool(re.match(
         r'^(?:(?:the\s+)?(?:base\s+)?(?:salary|pay|compensation)\s+'
         r'(?:we\s+offer\b|for\s+(?:this|the)\s+(?:role|position)\b|(?:is|ranges)\b)|'

@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from app.models.job import JobRequest, JobRequirement
+from app.models.job import JobAnalysis, JobRequest, JobRequirement
 from app.services.analysis_validator import AnalysisValidator
 from app.services.indexed_analysis import indexed_interpretation
 from app.services.ollama_analysis import (
@@ -16,6 +16,7 @@ from app.services.ollama_analysis import (
     needs_assessment,
 )
 from app.services.semantic_requirements import merge_equivalent_source_rows
+from app.services.source_classification import model_source_units
 from app.services.source_dispositions import known_source_context
 from tests.test_ollama_token_budget import make_provider
 
@@ -26,6 +27,22 @@ QUALIFICATIONS = {
     'Znasz architektury danych.': 'Data architectures',
 }
 PREFERRED = 'Znajomość języka niemieckiego.'
+
+
+@pytest.mark.parametrize('text', [
+    'Hybrid role based in our Example city-center office:',
+    '3 days per week in the office',
+    'During onboarding and training: 5 days per week onsite',
+])
+def test_offered_office_schedule_does_not_create_conflicting_source_classification(text):
+    row = {'source_quote': text, 'name': text}
+    analysis = JobAnalysis(company='Example', role='Support', strong_matches=[], partial_matches=[],
+                           missing_requirements=[], recommendation='REVIEW', match_level='LOW',
+                           source_context=[row], responsibilities=[row])
+    units, issues = model_source_units(analysis, text)
+    assert not issues
+    assert [(unit.quote, unit.category) for unit in units] == [(text, 'context')]
+    assert needs_assessment({'text': 'You must be willing to work in the office.', 'hints': []})
 ADMIN = ['Nasz proces rekrutacji', 'Rozmowa z naszym rekruterem i spotkanie z zespołem.',
          'Potrzebujesz więcej informacji?', 'Skontaktuj się z nami: hiring@example.invalid',
          'Skontaktujemy się tylko z wybranymi kandydatami.', 'Co oferujemy', 'Szkolenia techniczne i certyfikaty.']
