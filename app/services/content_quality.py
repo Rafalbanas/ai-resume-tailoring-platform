@@ -1,6 +1,7 @@
 """Conservative presentation cleanup; similarity alone never deletes evidence."""
 import re
 
+from app.services.employment_dates import format_employment_dates
 from app.services.fact_catalog import STOP_WORDS
 
 _FORMS = {
@@ -228,7 +229,7 @@ def editorial_review_issues(resume, catalog, *, relevant=None):
     if relevant:
         relevant_experience = [e for e in catalog.prompt_entries if e.kind == 'experience' and relevant(e)]
         for index, owner in enumerate(catalog.profile.experience):
-            shown = facts.get((owner.company, owner.title, ' – '.join(filter(None, [owner.start, owner.end]))))
+            shown = facts.get((owner.company, owner.title, format_employment_dates(owner.start, owner.end)))
             if shown and len(shown.bullets) <= 1 and sum(
                     e.owner_index == index and evidence_specificity(e.text) > 0 for e in relevant_experience) >= 3:
                 yield f'Editorial review: {owner.company} has additional relevant duties worth reviewing.'
