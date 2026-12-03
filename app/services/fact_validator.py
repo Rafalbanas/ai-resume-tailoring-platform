@@ -14,6 +14,7 @@ from app.models.resume import (
     TailoredResume,
 )
 from app.services.content_quality import evidence_specificity, generic_duty, high_value_detail, scope_mentions
+from app.services.employment_dates import format_employment_dates
 from app.services.fact_catalog import FactCatalog, normalized_tokens
 from app.services.languages import is_language_skill
 from app.services.professional_summary import build_summary, deduplicate_summary
@@ -334,7 +335,7 @@ class FactValidator:
             source = self.profile.experience[exp_index]
             exp.company = source.company
             exp.title = source.title
-            exp.dates = " – ".join(filter(None, [source.start, source.end]))
+            exp.dates = format_employment_dates(source.start, source.end)
             if not preserve_skills:
                 cited = {i for b in bullets for i in b.source_fact_ids}
                 for entry in self._experience_entries(exp_index, job):
@@ -355,7 +356,7 @@ class FactValidator:
                     ResumeExperience(
                         company=source.company,
                         title=source.title,
-                        dates=" – ".join(filter(None, [source.start, source.end])),
+                        dates=format_employment_dates(source.start, source.end),
                         bullets=[ResumeBullet(text=self._experience_wording(entry.text), source_fact_ids=[entry.source_id]) for entry in entries],
                     )
                 )
@@ -372,7 +373,7 @@ class FactValidator:
         clean_experience = list(unique_experience.values())
         included = {(item.company, item.title, item.dates) for item in clean_experience}
         for index, source in enumerate(self.profile.experience):
-            dates = " – ".join(filter(None, [source.start, source.end]))
+            dates = format_employment_dates(source.start, source.end)
             if (source.company, source.title, dates) in included:
                 continue
             entries = self._experience_entries(index, job)
