@@ -11,6 +11,7 @@ from app.models.candidate import CandidateProfile
 from app.models.skills import SkillEvidence, SkillsDocument, VerifiedSkill
 from app.services.fact_catalog import FactCatalog, normalized_tokens
 from app.services.languages import is_language_skill
+from app.services.skill_relevance import calculate_skill_relevance
 
 GENERATED_CV_SKILL_TARGET = 10
 
@@ -198,13 +199,20 @@ class SkillsBank:
 
     def select_for_job(
         self, requested_ids: list[str], job_text: str, *, minimum: int = 0, maximum: int = 16,
-        requested_only: bool = False, tailoring_level: float = 0
+        requested_only: bool = False, tailoring_level: float = 0, source_units=None
     ) -> list[VerifiedSkill]:
         if maximum <= 0:
             return []
         minimum = min(max(0, minimum), maximum)
         requested = {value for value in requested_ids}
         eligible = [skill for skill in self.skills if self.eligible(skill) and not is_language_skill(skill.name, self.profile)]
+        # None retains the legacy standalone API; an explicit offer selection
+        # (even empty) must never be padded with unrelated verified skills.
+        structured = not requested_only and source_units is not None
+        source_scores = {s.id: calculate_skill_relevance(self.aliases_for(s), source_units or []) for s in eligible} if structured else {}
+        if structured:
+            eligible = [s for s in eligible if source_scores[s.id] > 0]
+
         from app.services.job_sections import relevance_text
         from app.services.role_focus import target_focus
         title, _, description = job_text.partition('\n')
@@ -308,7 +316,7 @@ class SkillsBank:
             aliases = ' '.join(self.aliases_for(skill))
             return focus.score(aliases) if focused_role and not requested_only else 0
 
-        ranked = sorted(eligible, key=lambda skill: (
+        ranked = sorted(eligible, key=lambda skill: (source_scores.get(skill.id, 0),
             role_relevance(skill) if focus.evidence_led else 0,
             focus_relevance(skill),
             role_relevance(skill), score(skill)[0], skill.id in requested_order), reverse=True)
@@ -318,7 +326,7 @@ class SkillsBank:
             weight = tailoring_level ** 2
             # Keep explicitly relevant skills visible at the midpoint even
             # when the profile has a long skills bank in an unrelated order.
-            ranked.sort(key=lambda s: (tailoring_level <= .5 and role_relevance(s) == 0,
+            ranked.sort(key=lambda s: (-source_scores.get(s.id, 0), tailoring_level <= .5 and role_relevance(s) == 0,
                                       (1 - weight) * target_order[s.id] + weight * source_order[s.id]))
         chosen: list[VerifiedSkill] = []
         ai_dev_count = 0
@@ -337,7 +345,7 @@ class SkillsBank:
             label = _normal(self.wording(skill))
             if family in families or label in chosen_labels:
                 continue
-            relevant = (role_relevance(skill) > 0 or (requested_only and skill.id in requested)
+            relevant = (structured or role_relevance(skill) > 0 or (requested_only and skill.id in requested)
                         or focus_relevance(skill) > 0)
             # Do not pad practical strengths with unrelated introductory tools.
             # Relevant Basic skills and explicit manual choices remain intact.

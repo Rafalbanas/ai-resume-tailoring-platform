@@ -19,13 +19,14 @@ class SourceUnit:
     uncertain: bool = False
 
 
-PREFERRED = re.compile(r'^(?:preference will be given.*|preferred(?: qualifications| requirements| skills)?|nice.to.have|could have|optional(?: requirements)?|desirable(?: skills| qualifications)?|desired experience|optional qualifications|mile widziane|ideally,? you[’\x27]ll also have|It would be an additional advantage if you)\s*:?$', re.I)
+PREFERRED = re.compile(r'^(?:preference will be given.*|preferred(?: qualifications| requirements| skills)?|nice.to.have|could have|optional(?: requirements)?|desirable(?: skills| qualifications)?|desired experience|optional qualifications|mile widziane|będziemy zadowoleni, jeżeli posiadasz|ideally,? you[’\x27]ll also have|It would be an additional advantage if you)\s*:?$', re.I)
 MANDATORY = re.compile(
     r'^(?:(?:(?:basic|essential|minimum|key|skills?\s*&|technical|candidate|required)\s+)*(?:requirements|qualifications)|'
     r'required\s+skills\s+and\s+experience|requirements\s+qualifications\s*&\s*experience|'
     r'skills\s+and\s+attributes\s+for\s+success|what\s+we\s+look\s+for|'
     r'the\s+skills\s+you\s+bring|what\s+you\s+bring|your\s+profile|we\s+are\s+looking\s+for(?:,?\s+you,?\s+if\s+you\s+have)?|must\s+have|'
-    r'wymagania.*|nasze\s+wymagania|nasze\s+oczekiwania|czego\s+oczekujemy|you\s+bring|profil\s+pracownika|candidate\s+profile|mandatory\s+requirements|'
+    r'wymagania.*|nasze\s+wymagania|nasze\s+oczekiwania|czego\s+oczekujemy|umiejętności,\s+których\s+oczekujemy\s+od\s+kandydatów|'
+    r'kwalifikacje\s+i\s+staż\s+pracy\s+zgodne\s+z\s+poniższym|you\s+bring|profil\s+pracownika|candidate\s+profile|mandatory\s+requirements|'
     r'You[’\x27]re\s+a\s+perfect\s+match\s+for\s+the\s+role\s*,?\s+if)\s*:?$', re.I
 )
 NEEDED = re.compile(

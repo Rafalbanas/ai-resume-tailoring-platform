@@ -175,7 +175,7 @@ _OUTCOME = re.compile(
 _RESPONSIBILITY = re.compile(
     r'\b(?:administer\w*|configur\w*|monitor\w*|deploy\w*|troublesh\w*|investigat\w*|'
     r'diagnos\w*|resolv\w*|triag\w*|escalat\w*|onboard\w*|implement\w*|maintain\w*|'
-    r'document\w*|automat\w*|develop\w*|validat\w*|test\w*|restor\w*|coordinat\w*|'
+    r'document\w*|automat\w*|develop\w*|validat\w*|evaluat\w*|compar\w*|train\w*|test\w*|restor\w*|coordinat\w*|'
     r'collaborat\w*|analy[sz]\w*|built|deployed|wrote)\b', re.I)
 
 
@@ -238,6 +238,19 @@ def editorial_review_issues(resume, catalog, *, relevant=None):
         for entry in relevant_experience:
             if entry.source_id not in visible and high_value_detail(entry.text):
                 yield f'Editorial review: verify that scope or results from {entry.owner_name} are visible in experience.'
+        for project in resume.projects:
+            omitted = [
+                entry.source_id for entry in catalog.prompt_entries
+                if entry.kind == 'project' and entry.owner_name == project.name
+                and ':fact:' in entry.source_id and (relevant(entry) or evidence_specificity(entry.text) > 0)
+                and not summary_contains_clause(project.description, entry.text)
+                and not summary_contains_clause(summary, entry.text)
+            ]
+            if omitted:
+                # The description budget is not proof that every important
+                # detail was shown. Retain an auditable, non-blocking review.
+                yield (f'Editorial review: additional verified project evidence from {project.name} '
+                       f'needs coverage review: {", ".join(omitted)}.')
 
 
 def _sql_query_subsumed(short, long):
