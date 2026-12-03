@@ -545,8 +545,8 @@ def test_production_skills_bank_role_selection_and_evidence():
 
 
 
-@pytest.mark.parametrize("eligible_count,expected", [(4, 4), (10, 10), (14, 10)])
-def test_generated_cv_fills_sparse_support_skills(tmp_path, profile, eligible_count, expected):
+@pytest.mark.parametrize("eligible_count", [4, 10, 14])
+def test_generated_cv_does_not_pad_unheaded_offer_skills(tmp_path, profile, eligible_count):
     values = [skill("Windows", priority=1)] + [
         skill(f"Tool {index}", priority=9) for index in range(eligible_count - 1)
     ]
@@ -556,7 +556,7 @@ def test_generated_cv_fills_sparse_support_skills(tmp_path, profile, eligible_co
         job_description="Obsługa zgłoszeń użytkowników i diagnostyka Windows.",
     )
     result = FactValidator(profile, store).validate(resume(["Windows"], [values[0].id]), support_job).resume
-    assert len(result.core_skills) == expected
+    assert result.core_skills == ["Windows"]
     assert result.core_skills[0] == "Windows"
     assert result.core_skills == [store.wording(store.get(i)) for i in result.selected_skill_ids]
 
@@ -577,7 +577,7 @@ def test_skill_fill_preserves_truth_lock_and_deduplication(tmp_path, profile):
               skill("Learning", level="learning", verified=False, allowed=False), skill("No evidence")]
     store = bank(tmp_path, profile, values)
     store.get("skill_no_evidence").evidence = []
-    result = FactValidator(profile, store).validate(resume([]), job("Technical support specialist")).resume
+    result = FactValidator(profile, store).validate(resume([]), job("Python technical support specialist")).resume
     assert result.core_skills == ["Basic Python"]
     assert len(result.selected_skill_ids) == 1
 
@@ -594,12 +594,12 @@ def test_minimum_never_overrides_maximum_or_manual_selection(tmp_path, profile):
     assert checked.selected_skill_ids == original.selected_skill_ids
 
 
-def test_profile_only_generation_fills_to_ten_without_languages(profile):
+def test_profile_only_generation_selects_relevant_skills_without_padding(profile):
     profile.skills = {"technical": [f"Tool {i}" for i in range(12)], "languages": ["English B2"]}
     candidate = resume(["Tool 0", "Invented cloud"])
     validator = FactValidator(profile)
-    result = validator.validate(candidate, job("Technical support specialist")).resume
-    assert len(result.core_skills) == 10
+    result = validator.validate(candidate, job("Requirements: Tool 0 and Tool 1 for technical support")).resume
+    assert result.core_skills == ["Tool 0", "Tool 1"]
     assert "English B2" not in result.core_skills
     assert "Invented cloud" not in result.core_skills
     assert validator.validate(candidate, job("Support specialist"), preserve_skills=True).resume.core_skills == ["Tool 0"]
@@ -617,3 +617,70 @@ async def test_tailoring_payload_and_mock_offer_ten_verified_skills(tmp_path, pr
     result = await MockAIProvider(store).tailor(support_job, profile)
     assert len(result.resume.core_skills) == 10
     assert result.resume.core_skills[0] == "Windows"
+
+
+def test_structured_offer_ranks_only_verified_relevant_skills(tmp_path, profile):
+    sqlite, docker, python, sql = (skill(name) for name in ('SQLite', 'Docker', 'Python', 'SQL'))
+    store = bank(tmp_path, profile, [sqlite, docker, python, sql])
+    posting = job(
+        'Requirements:\n- Experience with SQL and Imaginary Cloud.\n'
+        'Nice to have:\n- Experience with Python.\n'
+        'Responsibilities:\n- Maintain Docker containers.'
+    )
+    validator = FactValidator(profile, store)
+    generated = validator.validate(resume(['SQLite', 'Imaginary Cloud'], [sqlite.id]), posting).resume
+    assert generated.selected_skill_ids == [sql.id, python.id, docker.id]
+    assert generated.core_skills == ['SQL', 'Python', 'Docker']
+    manual = validator.validate(resume(['SQLite'], [sqlite.id]), posting, preserve_skills=True).resume
+    assert manual.selected_skill_ids == [sqlite.id]
+    assert manual.core_skills == ['SQLite']
+
+def test_polish_offer_synthetic(tmp_path, profile):
+    linux = skill("Linux", aliases=["Linux administration"])
+    ms_sql = skill("MS SQL", aliases=["SQL Server"])
+    log_analysis = skill("Application log analysis", aliases=["Application logs"])
+    troubleshooting = skill("Troubleshooting")
+    incident_handling = skill("Incident handling", aliases=["incident management"])
+    cicd = skill("CI/CD", aliases=["CI"])
+    sqlite = skill("SQLite")
+    alembic = skill("Alembic")
+    zabbix = skill("Zabbix", verified=False)
+
+    store = bank(tmp_path, profile, [
+        linux, ms_sql, log_analysis, troubleshooting,
+        incident_handling, cicd, sqlite, alembic, zabbix
+    ])
+
+    offer_text = (
+        "Twój zakres obowiązków:\n"
+        "Analiza zgłoszeń i diagnozowanie problemów.\n"
+        "Analiza logów aplikacji oraz zapytania SQL.\n"
+        "Przygotowywanie raportów dotyczących jakości usług.\n"
+        "Umiejętności, których oczekujemy od kandydatów:\n"
+        "Znajomość Zabbix.\n"
+        "Będziemy zadowoleni, jeżeli posiadasz:\n"
+        "Znajomość systemu operacyjnego Linux."
+    )
+
+    result = FactValidator(profile, store).validate(
+        resume([], []),
+        job(offer_text)
+    )
+
+    expected_skills = ["Linux", "MS SQL", "Application log analysis", "Troubleshooting", "Incident handling"]
+
+    assert set(result.resume.core_skills) == set(expected_skills)
+
+    linux_idx = result.resume.core_skills.index("Linux")
+    troubleshooting_idx = result.resume.core_skills.index("Troubleshooting")
+    log_analysis_idx = result.resume.core_skills.index("Application log analysis")
+    ms_sql_idx = result.resume.core_skills.index("MS SQL")
+
+    assert linux_idx < troubleshooting_idx
+    assert linux_idx < log_analysis_idx
+    assert linux_idx < ms_sql_idx
+
+    assert "CI/CD" not in result.resume.core_skills
+    assert "SQLite" not in result.resume.core_skills
+    assert "Alembic" not in result.resume.core_skills
+    assert "Zabbix" not in result.resume.core_skills

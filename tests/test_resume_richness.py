@@ -52,20 +52,25 @@ def test_sparse_draft_recovers_distinct_verified_details(role):
 
 
 def test_ml_transition_exposes_capabilities_without_renaming_employment():
-    profile, _, _, resume = checked("ML Engineer")
+    profile, job, validator, resume = checked("ML Engineer")
     assert "Machine Learning" in resume.headline
     assert "Technical Support Engineer (L2)" in resume.headline
     assert resume.projects[0].name == "Academic ML thesis"
     assert resume.section_order.index("projects") < resume.section_order.index("experience")
     assert resume.section_order.index("education") < resume.section_order.index("experience")
     project = resume.projects[0]
-    assert len(project_sentences(project.description)) >= 3
-    combined = resume.professional_summary + " " + project.description
-    for term in ("academic", "pandas", "scikit-learn", "cross-validation", "mean absolute error"):
+    assert len(project_sentences(project.description)) == 2
+    combined = resume.professional_summary + " " + project.description + " " + " ".join(project.technologies)
+    for term in ("academic", "pandas", "scikit-learn"):
         assert term in combined
+    evaluation = next(e for e in validator.catalog.prompt_entries
+                      if e.kind == 'project' and 'cross-validation' in e.text)
+    review = validator.validate(resume, job)
+    assert ('cross-validation' in combined
+            or any(evaluation.source_id in warning for warning in review.editorial_warnings))
     assert "commercial ML" not in combined
     _, _, _, support = checked("Technical Support Engineer")
-    assert len(project.description) > len(next(p for p in support.projects if p.name == project.name).description)
+    assert len(project_sentences(next(p for p in support.projects if p.name == project.name).description)) <= 2
     assert support.section_order.index("experience") < support.section_order.index("projects")
     assert support.headline == profile.experience[0].title
 
@@ -87,7 +92,9 @@ def test_slider_changes_presentation_without_changing_facts(role):
     assert target.professional_summary != original.professional_summary
     assert original.headline == profile.experience[0].title
     assert original.section_order.index("experience") < original.section_order.index("projects")
-    assert original.core_skills == [s for values in profile.skills.values() for s in values][:10]
+    # Source-order mode changes ordering, not relevance or eligibility. It must
+    # not reintroduce unrelated skills to fill the previous quota of ten.
+    assert set(original.core_skills) == set(target.core_skills)
     assert [e.company for e in target.experience] == [e.company for e in original.experience]
     assert sum(len(e.bullets) for e in target.experience) <= sum(len(e.bullets) for e in middle.experience)
     assert sum(len(e.bullets) for e in middle.experience) <= sum(len(e.bullets) for e in original.experience)
@@ -113,7 +120,17 @@ def test_full_content_survives_real_a4_exports(tmp_path, role, template):
         # PDF extraction may insert typographical ligatures/line wrapping.
         assert "Example Services" in text
         assert "Academic ML thesis" in text and "Personal operations lab" in text
-        assert len(text.split()) >= 200
+        # A two-sentence budget intentionally reduces word counts. Verify the
+        # selected content itself rather than enforcing an arbitrary minimum.
+        import re
+        import unicodedata
+
+        def compact(value):
+            return re.sub(r'\W', '', unicodedata.normalize('NFKC', value)).casefold()
+
+        blocks = [b.text for e in fitted.experience for b in e.bullets]
+        blocks += [p.description for p in fitted.projects]
+        assert all(compact(block) in compact(text) for block in blocks)
     assert html.index("Projects</h2>") < html.index("Experience</h2>") if (
         resume.section_order.index("projects") < resume.section_order.index("experience")) else (
         html.index("Experience</h2>") < html.index("Projects</h2>"))
@@ -247,5 +264,6 @@ def test_slider_reorders_verified_bank_but_cannot_unlock_learning(tmp_path):
         assert "Machine Learning" not in resume.core_skills  # Do not drop Basic.
         outputs.append(resume)
     assert outputs[0].core_skills[0] == "Basic Machine Learning"
-    assert outputs[-1].core_skills[0] == "Windows"
+    assert outputs[-1].core_skills == ["Python", "Basic Machine Learning"]
+    assert all("Windows" not in output.core_skills for output in outputs)
     assert "Basic Machine Learning" in outputs[0].headline

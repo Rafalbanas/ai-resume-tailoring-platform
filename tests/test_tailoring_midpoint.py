@@ -21,7 +21,8 @@ def test_midpoint_highlights_role_evidence_without_changing_identity(role, first
         validation.validate(draft, job.model_copy(update={"tailoring_level": level})).resume
         for level in (0, .5, 1)
     ]
-    assert middle.core_skills.index(featured_skill) < source.core_skills.index(featured_skill)
+    assert set(middle.core_skills) == set(source.core_skills)
+    assert middle.core_skills.index(featured_skill) <= source.core_skills.index(featured_skill)
     assert middle.professional_summary != source.professional_summary
     assert source.projects[0].name == profile.projects[0].name
     assert source.headline == profile.experience[0].title
@@ -30,7 +31,22 @@ def test_midpoint_highlights_role_evidence_without_changing_identity(role, first
         assert "Kubernetes" not in cv.model_dump_json()
     if first_project:
         assert middle.projects[0].name == target.projects[0].name == first_project
-        assert middle.section_order.index("projects") < middle.section_order.index("experience")
+        # Relevant operational employment competes with the DevOps lab; only
+        # the academic ML evidence has a clear project-only advantage here.
+        leading, trailing = ('projects', 'experience') if role == 'ML Engineer' else ('experience', 'projects')
+        assert middle.section_order.index(leading) < middle.section_order.index(trailing)
         assert middle.headline != source.headline
     else:
         assert middle.section_order.index("experience") < middle.section_order.index("projects")
+
+
+def test_clear_project_advantage_can_lead_for_devops_without_role_exception():
+    profile = rich_profile()
+    for experience in profile.experience:
+        experience.facts = ['Maintained office inventory.']
+    validator = FactValidator(profile)
+    job = JobRequest(company='Synthetic', role='DevOps Engineer',
+                     job_description='Requirements\n' + OFFERS['DevOps Engineer'], tailoring_level=.5)
+    result = validator.validate(sparse_draft(profile), job).resume
+    assert result.section_order.index('projects') < result.section_order.index('experience')
+    assert result.experience[0].title == profile.experience[0].title

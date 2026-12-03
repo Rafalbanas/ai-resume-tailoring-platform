@@ -92,3 +92,35 @@ def test_employment_dates_e2e_validation_and_rendering(tmp_path, profile, resume
 
     assert "Apr 2026 – Nov 2026" in pdf_text
     assert "Apr 2026 – Nov 2026" in docx_text
+
+def test_finished_role_tense_survives_revalidation(tmp_path, profile, resume_payload):
+    profile.experience[0].start = "Apr 2020"
+    profile.experience[0].end = "2020-11"
+    profile.experience[0].facts = ['Provides technical support.']
+
+    resume = TailoredResume.model_validate(resume_payload)
+    resume.experience = []
+
+    job = JobRequest(
+        company='Acme',
+        role='Engineer',
+        job_description='A sufficiently complete job description for testing.'
+    )
+
+    validator = FactValidator(profile)
+    result = validator.validate(resume, job)
+
+    catalog = FactCatalog(profile)
+    expected_id = catalog.get('experience:0:fact:0').source_id
+
+    assert result.resume.experience[0].bullets[0].text == "Provided technical support."
+    assert result.resume.experience[0].dates == "Apr 2020 – Nov 2020"
+    assert result.resume.experience[0].bullets[0].source_fact_ids == [expected_id]
+
+    # Re-validation with preserve_skills=True
+    # Pass result.resume instead of resume
+    result_revalidated = validator.validate(result.resume, job, preserve_skills=True)
+
+    assert result_revalidated.resume.experience[0].bullets[0].text == "Provided technical support."
+    assert result_revalidated.resume.experience[0].dates == "Apr 2020 – Nov 2020"
+    assert result_revalidated.resume.experience[0].bullets[0].source_fact_ids == [expected_id]

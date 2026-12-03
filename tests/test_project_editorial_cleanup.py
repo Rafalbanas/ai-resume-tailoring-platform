@@ -56,7 +56,7 @@ def test_fact_validation_and_export_share_project_cleanup_without_changing_sourc
     resume = TailoredResume(headline='Support Engineer', professional_summary=profile.summary_facts[0],
                             summary_source_fact_ids=['summary:0'], core_skills=[], experience=[],
                             projects=[ResumeProject(name='Thesis lab', description=NOMINAL + ' ' + EVALUATION,
-                                                    source_fact_ids=ids)])
+                                                   source_fact_ids=ids)])
     original = profile.model_dump()
     job = JobRequest(company='Synthetic', role='Python developer', job_description='Requirements\nPython machine learning models and data pipelines.')
     validator = FactValidator(profile)
@@ -70,13 +70,13 @@ def test_fact_validation_and_export_share_project_cleanup_without_changing_sourc
     assert resume.projects[0].description == NOMINAL + ' ' + EVALUATION
 
 
-def test_relevant_project_can_retain_five_distinct_source_sentences(profile):
+def test_relevant_project_defaults_to_two_verified_sentences(profile):
     sentences = ['Built Python API endpoints.', 'Tested Python API endpoints.', 'Documented Python API deployment.']
     profile.projects = [Project(name='API lab', description=' '.join(sentences),
-                                facts=['Configured Python API health checks. Implemented Python API rollback.'])]
+                                 facts=['Configured Python API health checks. Implemented Python API rollback.'])]
     job = JobRequest(company='Synthetic', role='Python developer', job_description='Requirements\nPython API deployment and workflows.')
     description = FactValidator(profile)._project_description(profile.projects[0], job)
-    assert len(project_sentences(description)) == 5
+    assert len(project_sentences(description)) == 2
     assert len(description) <= 1100
     assert all(sentence in sentences + ['Configured Python API health checks.', 'Implemented Python API rollback.']
                for sentence in project_sentences(description))
@@ -92,7 +92,8 @@ def test_relevant_attested_paragraph_and_manual_preserve_retain_distinct_details
                             projects=[ResumeProject(name='API lab', description=paragraph, source_fact_ids=ids)])
     job = JobRequest(company='Synthetic', role='Python developer', job_description='Requirements\nPython API development and deployment.')
     checked = FactValidator(profile).validate(resume, job, preserve_skills=preserve).resume
-    assert len(project_sentences(checked.projects[0].description)) == 3
+    assert len(project_sentences(checked.projects[0].description)) == (3 if preserve else 2)
+    assert checked.projects[0].source_fact_ids == ids
     assert checked.projects[0].description in paragraph
 
 
@@ -108,7 +109,7 @@ def test_summary_sentence_is_not_repeated_from_a_multi_sentence_description(prof
     profile.projects = [Project(name='API lab', description=first + ' ' + second)]
     job = JobRequest(company='Synthetic', role='API developer', job_description='Requirements\nLocal models and JSON evidence checks.')
     text = FactValidator(profile)._project_description(profile.projects[0], job,
-                                                     summary='Project work includes integrating local models with JSON outputs.')
+                                                      summary='Project work includes integrating local models with JSON outputs.')
     assert text == second
 
 

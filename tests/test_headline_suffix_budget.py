@@ -9,7 +9,8 @@ def checked(profile, skills, headline, *, analysis=False, occupation='Support En
     profile.experience[0].title = occupation
     profile.skills = {'technical': skills}
     job = JobRequest(company='Synthetic', role='AI Engineer',
-                     job_description='Requirements\nPython, REST API and technical troubleshooting.')
+                     job_description='Requirements\nPython, REST API and technical troubleshooting.\n'
+                                     + '\n'.join(skills))
     report = JobAnalysis(company=job.company, role=job.role, strong_matches=[], partial_matches=[],
                          missing_requirements=[], recommendation='REVIEW', match_level='LOW') if analysis else None
     draft = TailoredResume(headline=headline, professional_summary='Draft requiring validation.',

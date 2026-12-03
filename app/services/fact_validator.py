@@ -141,6 +141,17 @@ class FactValidator:
 
         allowed_skills = {skill_key(value): value for values in self.profile.skills.values() for value in values if not is_language_skill(value, self.profile)}
         clean_skills = []
+        source_units = None
+        if job.workflow == 'job' and not preserve_skills:
+            from app.services.job_sections import SourceUnit, extract_sections, relevance_text
+            source_units, _ = extract_sections(job.relevance_text)
+            if not any(u.category in {'mandatory', 'preferred', 'nice_to_have', 'responsibility'}
+                       for u in source_units):
+                source_units = [SourceUnit(
+                    name=relevance_text(job.relevance_text), quote=job.relevance_text,
+                    category='unspecified', basis='Unheaded offer; priority not inferred',
+                    section='', group='unheaded_offer',
+                )]
         if self.skills_bank:
             requested_ids = list(draft.selected_skill_ids)
             for value in draft.core_skills:
@@ -158,8 +169,10 @@ class FactValidator:
                 maximum=16,
                 requested_only=preserve_skills,
                 tailoring_level=job.tailoring_level,
+                source_units=source_units,
             )
             if self.fact_priorities and not preserve_skills and job.tailoring_level == 0:
+                from app.services.skill_relevance import calculate_skill_relevance
                 focus = self._target(job)
                 job_order = {s.id: rank for rank, s in enumerate(selected)}
 
@@ -169,9 +182,11 @@ class FactValidator:
                         entry.source_id if (entry := self.catalog.get(i)) else i, 0) for i in ids), default=0)
 
                 selected.sort(key=lambda s: (
+                    -calculate_skill_relevance(self.skills_bank.aliases_for(s), source_units or []),
                     -int(focus.evidence_led and bool(normalized_tokens(s.name) <= focus.terms)),
                     -focus.score(' '.join(self.skills_bank.aliases_for(s))),
                     -evidence_priority(s), job_order[s.id]))
+
             draft.selected_skill_ids = [skill.id for skill in selected]
             draft.core_skills = [self.skills_bank.wording(skill) for skill in selected]
             allowed_skills = {
@@ -216,6 +231,26 @@ class FactValidator:
                 draft.core_skills.sort(key=lambda s: (
                     focus.evidence_led and job.tailoring_level <= .5 and not focus.direct_terms(s),
                     (1 - weight) * target.index(s) + weight * source_order.index(s)))
+            if source_units is not None:
+                from app.services.skill_relevance import calculate_skill_relevance
+                # The profile-only fallback has the same no-padding policy as
+                # the bank. This does not turn an ad into evidence of a skill.
+                source_order = list(dict.fromkeys(allowed_skills.values()))
+                scores = {value: calculate_skill_relevance([value], source_units) for value in source_order}
+                skill_target = sorted(
+                    (value for value in source_order if scores[value] > 0),
+                    key=lambda value: (
+                        -scores[value], -focus.score(value),
+                        -int(bool(normalized_tokens(value) & context_terms)), source_order.index(value),
+                    ),
+                )
+                draft.core_skills = sorted(
+                    skill_target,
+                    key=lambda value: (
+                        -scores[value],
+                        (1 - weight) * skill_target.index(value) + weight * source_order.index(value),
+                    ),
+                )[:18]
 
         verified_headline = self._build_headline(job.role, draft.selected_skill_ids, draft.core_skills)
         occupation = verified_headline
@@ -293,6 +328,18 @@ class FactValidator:
             # exact source text or the source-sentence builder above. Preserve
             # its provenance separately from a semantic model verdict.
             draft.summary_attestation = sign_source_summary(draft, self.profile, self.review_key)
+
+        from datetime import date
+
+        from app.services.wording_utils import apply_past_tense_if_finished
+
+        as_of = date.today()
+
+        def past_wording(text, owner_index):
+            return apply_past_tense_if_finished(
+                self._experience_wording(text), self.profile.experience[owner_index].end, as_of,
+            )
+
         clean_experience: list[ResumeExperience] = []
         accepted_bullet_attestations = []
         for exp in draft.experience:
@@ -315,6 +362,8 @@ class FactValidator:
                                    and valid_bullet_attestation(bullet, draft, self.profile, self.review_key))
                 if (not reviewed_bullet and not self.catalog.supports_paraphrase(bullet.text, valid_ids)
                         and not any(bullet.text == self._experience_wording(entry.text) for entry in entries)
+                        and not any(bullet.text == past_wording(entry.text, exp_index) for entry in entries)
+                        and bullet.text != past_wording(" ".join(entry.text for entry in entries), exp_index)
                         and bullet.text != self._experience_wording(" ".join(entry.text for entry in entries))):
                     warnings.append(f"Unsupported AI bullet replaced in {self.profile.experience[exp_index].company}")
                     bullet.text = " ".join(entry.text for entry in entries)
@@ -386,6 +435,15 @@ class FactValidator:
         clean_experience.sort(key=lambda e: order.get((e.company, e.title), len(order)))
         draft.experience = clean_experience
         draft._bullet_attestations = accepted_bullet_attestations
+        if job.workflow == 'job' and not preserve_skills:
+            from app.services.ollama_draft_review import valid_bullet_attestation
+            for experience in draft.experience:
+                for bullet in experience.bullets:
+                    if valid_bullet_attestation(bullet, draft, self.profile, self.review_key):
+                        continue
+                    owners = {e.owner_index for e in self.catalog.valid(bullet.source_fact_ids, kind='experience')}
+                    if len(owners) == 1 and None not in owners:
+                        bullet.text = past_wording(bullet.text, owners.pop())
 
         clean_projects: list[ResumeProject] = []
         for project in draft.projects:
@@ -624,7 +682,10 @@ class FactValidator:
         relevant = any((relevance[0] > 0 or relevance[1] >= 2 or relevance[2] >= 2)
                        for e in entries if (relevance := self._entry_relevance(e, job)))
         level = job.tailoring_level
-        sentence_budget = round((1 - level) * (5 if relevant else 2) + level * 3)
+        if job.workflow != 'custom':
+            sentence_budget = 2
+        else:
+            sentence_budget = round((1 - level) * (5 if relevant else 2) + level * 3)
         char_budget = round((1 - level) * (1100 if relevant else 450) + level * 700)
         # Keep the goal/context first, then methods and evaluation from this owner.
         # Context need not repeat a literal posting keyword to be useful.
@@ -811,14 +872,23 @@ class FactValidator:
         original = ['summary', 'skills', 'learning', 'languages', 'experience', 'education',
                     'projects', 'certifications', 'interests']
         target = list(original)
-        project_score = max((sum(self._entry_relevance(e, job)[:3]) for e in self.catalog.prompt_entries
-                             if e.kind == 'project'), default=0)
-        experience_score = max((sum(self._entry_relevance(e, job)[:3]) for e in self.catalog.prompt_entries
-                                if e.kind == 'experience'), default=0)
         focus = self._target(job)
-        employment_first = focus.family in {'support', 'production_support', 'implementation', 'integration_support',
-                                            'system_administration'} or focus.professional_required
-        if project_score > experience_score and not (employment_first and self.profile.experience):
+
+        def narrative_score(entry):
+            priority, topical, overlap, _ = self._entry_relevance(entry, job)
+            if focus.evidence_led and job.workflow == 'job' and job.tailoring_level < 1:
+                # Employment ranking rescales topics for specificity; project
+                # ranking does not. Compare both sections on the same scale.
+                topical = focus.score(entry.text) / 4
+            return priority + topical + overlap
+
+        project_score = max((narrative_score(e) for e in self.catalog.prompt_entries
+                             if e.kind == 'project' and (':fact:' in e.source_id or ':description:' in e.source_id)),
+                            default=0)
+        experience_score = max((narrative_score(e) for e in self.catalog.prompt_entries
+                                if e.kind == 'experience' and ':fact:' in e.source_id), default=0)
+        employment_first = focus.professional_required
+        if project_score >= experience_score + 3 and not (employment_first and self.profile.experience):
             leading = ['summary', 'skills', 'projects']
             if focus.family == 'data_science' and self.profile.education:
                 leading.append('education')

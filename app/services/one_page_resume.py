@@ -71,9 +71,10 @@ def prefer_one_page(resume, validator, job_text, fits, *, known_overflow=False):
         for i, project in enumerate(draft.projects[start:], start=start):
             if not protected.intersection(project.source_fact_ids):
                 options.append((utility(project.description, project.source_fact_ids), -i, 'project', i, 0))
-        # Keep a useful skills panel; remove only non-matching lower-priority
-        # entries, never a required skill or its Basic/Junior qualifier.
-        if len(draft.core_skills) > 10:
+        # Remove only non-matching lower-priority entries, never a required
+        # skill or its Basic/Junior qualifier. An unrelated item does not
+        # become important merely because there are fewer than ten skills.
+        if draft.core_skills:
             for i, wording in enumerate(draft.core_skills):
                 skill = validator.skills_bank.find(wording) if validator.skills_bank else None
                 ids = ([f'skill:{skill.id}', *(

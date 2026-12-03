@@ -147,12 +147,13 @@ def test_layout_probe_skips_continuation_repair_but_counts_pages(monkeypatch, tm
 
 def test_optional_skill_can_be_omitted_without_desynchronizing_ids():
     validator, resume = sample()
+    desired_count = len(resume.core_skills)
     resume.core_skills += ['Unrelated editorial tooling']
     resume.selected_skill_ids = [f'skill_test_{i}' for i in range(len(resume.core_skills))]
     fitted, _ = prefer_one_page(resume, validator, 'DevOps Engineer\n' + ' '.join(resume.core_skills[:-1]),
-                               lambda cv: len(cv.core_skills) == 10)
+                               lambda cv: len(cv.core_skills) == desired_count)
     assert 'Unrelated editorial tooling' not in fitted.core_skills
-    assert len(fitted.selected_skill_ids) == len(fitted.core_skills) == 10
+    assert len(fitted.selected_skill_ids) == len(fitted.core_skills) == desired_count
     assert fitted.professional_summary == resume.professional_summary
 
 
