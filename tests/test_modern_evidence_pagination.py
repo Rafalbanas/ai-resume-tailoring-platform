@@ -84,7 +84,11 @@ def test_modern_offline_browser_and_simplified_docx_hold_page_two_content(tmp_pa
 
         page.route('http*/**', block_external)
         page.goto(html_file.as_uri())
-        assert check_browser_text_layout(page) > 100
+        blocks = [bullet.text for exp in resume.experience for bullet in exp.bullets]
+        blocks += [project.description for project in resume.projects]
+        assert check_browser_text_layout(page) >= len(blocks)
+        body = ' '.join(page.inner_text('body').split())
+        assert all(' '.join(block.split()) in body for block in blocks)
         continuation = page.locator('[data-page="2"] .resume-continuation')
         assert continuation.is_visible() and continuation.locator('a').is_visible()
         # Rendering the semantic HTML as A4 must not create a third blank

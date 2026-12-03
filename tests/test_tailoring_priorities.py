@@ -122,12 +122,13 @@ def test_same_profile_different_offers_keep_facts_but_change_emphasis():
     assert opener == "Support Engineer at Example Ltd"
     assert "Linux" in details.split(".")[0]
     assert profile.model_dump() == original
+    assert "Docker (basic)" in infrastructure.core_skills
+    assert "Docker (basic)" not in support.core_skills
     catalog = FactCatalog(profile)
     for resume in [infrastructure, support]:
         assert resume.experience[0].company == profile.experience[0].company
         assert resume.experience[0].title == profile.experience[0].title
         assert "Kubernetes" not in resume.model_dump_json() and "English C1" not in resume.model_dump_json()
-        assert "Docker (basic)" in resume.core_skills
         for exp in resume.experience:
             for bullet in exp.bullets:
                 assert catalog.supports_paraphrase(bullet.text, bullet.source_fact_ids)
@@ -197,6 +198,6 @@ def test_incomplete_profile_and_empty_projects_remain_safe():
     result = FactValidator(profile).validate(draft, job).resume
     assert result.headline == "Professional Profile"
     assert not result.projects and not result.experience
-    assert set(result.core_skills) == set(profile.skills["technical"])
+    assert result.core_skills == []  # No relevant verified skill; never pad.
     assert "Kubernetes" not in result.core_skills
     assert "expert" not in result.professional_summary

@@ -90,6 +90,13 @@ def test_polish_for_example_is_not_numpy_alias():
     assert calculate_skill_relevance(['NumPy', 'np'], numpy) == 3
 
 
+def test_qualified_profile_labels_keep_their_relevance_without_upgrading_level():
+    units, _ = extract_sections("Requirements:\nLinux, Bash and Python. REST API integration.")
+    for label in ('Basic Linux', 'Bash (basic)', 'Basic academic Python knowledge', 'REST API integration'):
+        assert calculate_skill_relevance([label], units) == 3
+    assert calculate_skill_relevance(['Advanced Java'], units) == 0
+
+
 def test_optional_detail_in_full_quote_does_not_become_mandatory():
     units, _ = extract_sections("Requirements:\nExperience with Python (Docker is a plus).")
     assert calculate_skill_relevance(['Python'], units) == 3

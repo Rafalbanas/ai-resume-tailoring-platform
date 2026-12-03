@@ -2,7 +2,7 @@
 import re
 from collections.abc import Sequence
 
-from app.services.job_sections import SourceUnit
+from app.services.job_sections import TECH_LIST, SourceUnit
 
 CATEGORY_PRIORITY = {
     'mandatory': 3,
@@ -22,6 +22,8 @@ ACTIVITY_PATTERNS = tuple((re.compile(candidate, re.I), re.compile(posting, re.I
      r'\b(?:incidents?|incydent\w*|zgłosze\w*)\b'),
     (r'(?:troubleshooting|technical troubleshooting|diagnostics)',
      r'\b(?:troubleshoot\w*|diagnostic\w*|diagnoz\w*)\b'),
+    (r'network troubleshooting',
+     r'(?=.*\b(?:network\w*|sieci\w*)\b)(?=.*\b(?:incident\w*|incydent\w*|investigat\w*|troubleshoot\w*|diagnos\w*|diagnoz\w*)\b)'),
     (r'(?:(?:application|linux|service|system) (?:log analysis|service logs|logs)|log analysis)',
      r'\b(?:logs?|logów|logi|dziennik\w*)\b'),
     (r'(?:technical documentation|documentation|runbooks?)',
@@ -43,6 +45,24 @@ def _contains(phrase: list[str], text: list[str]) -> bool:
                                for i in range(len(text) - len(phrase) + 1))
 
 
+def _ranking_aliases(alias: str) -> list[str]:
+    # Strip presentation-level qualifiers for relevance only. The original
+    # label (including Basic/academic) is still emitted and validated unchanged.
+    plain = re.sub(r'^(?:(?:basic|academic|theoretical|advanced|intermediate|hands-on)\s+)+',
+                   '', alias, flags=re.I)
+    plain = re.sub(r'\s*\((?:basic|academic|theoretical|advanced|intermediate)\)\s*$',
+                   '', plain, flags=re.I)
+    plain = re.sub(r'\s+knowledge$', '', plain, flags=re.I)
+    values = [alias, plain]
+    product = re.fullmatch(
+        rf'({TECH_LIST}|REST APIs?)\s+(?:administration|integration|programming|scripting|troubleshooting)',
+        plain, re.I,
+    )
+    if product:
+        values.append(product[1])
+    return list(dict.fromkeys(values))
+
+
 def calculate_skill_relevance(aliases: Sequence[str], units: Sequence[SourceUnit]) -> int:
     """Return max mandatory/optional/duty priority, or zero without a match.
 
@@ -50,7 +70,7 @@ def calculate_skill_relevance(aliases: Sequence[str], units: Sequence[SourceUnit
     unit's assessed name rather than its entire quote: split optional clauses
     retain the full original quote for provenance, not for priority escalation.
     """
-    phrases = [_tokens(alias) for alias in aliases]
+    phrases = [_tokens(value) for alias in aliases for value in _ranking_aliases(alias)]
     activities = [posting for candidate, posting in ACTIVITY_PATTERNS
                   if any(candidate.fullmatch(alias) for alias in aliases)]
     # A documented SQL dialect is relevant to generic SQL work. The converse

@@ -200,11 +200,15 @@ def test_truth_lock_resolves_paraphrase_to_exact_source_sentences(verified_profi
     assert result.resume.experience[0].bullets[0].text == verified_profile.experience[0].facts[1]
     assert result.resume.experience[0].company == "Motorola Solutions"
     assert result.resume.core_skills[:2] == ["Linux", "Python"]
-    assert "Bash (basic)" in result.resume.core_skills
-    assert set(result.resume.core_skills) == {
-        skill for category, values in verified_profile.skills.items() if category != "languages"
-        for skill in values
-    }
+    assert set(result.resume.core_skills) == {"Linux", "Python"}
+    # Relevance can exclude an unrelated basic skill but must not remove its
+    # level when the offer actually asks for it.
+    bash_job = platform_job.model_copy(update={
+        "job_description": platform_job.job_description + "\nBasic Bash knowledge is preferred.",
+    })
+    with_bash = FactValidator(verified_profile).validate(candidate, bash_job).resume
+    assert "Bash (basic)" in with_bash.core_skills
+    assert "Bash" not in with_bash.core_skills
 
 
 def test_project_titles_are_verified_separately_from_technologies(verified_profile, platform_job, tmp_path):
