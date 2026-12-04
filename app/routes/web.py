@@ -1238,7 +1238,7 @@ async def candidate_profile(request: Request):
             has_photo=request.app.state.profile_photo.exists(),
             interests=request.app.state.profile.interests,
             personal=request.app.state.profile.personal,
-            profile_import_enabled=request.app.state.settings.profile_onboarding_enabled and not request.app.state.settings.demo_mode,
+            profile_import_enabled=hasattr(request.app.state, 'profile_imports'),
         ),
     )
 
