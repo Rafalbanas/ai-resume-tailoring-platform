@@ -209,7 +209,7 @@ async def clean_job_text(request: Request, payload: JobTextRequest):
 
 @router.get("/", response_class=HTMLResponse)
 async def index(request: Request, from_task: str | None = None, from_draft: str | None = None,
-                from_cv: str | None = None):
+                from_cv: str | None = None, from_offer: str | None = None):
     guard(request)
     default_provider = getattr(request.app.state.settings, "active_llm_provider", "ollama")
     form_data = {
@@ -227,7 +227,13 @@ async def index(request: Request, from_task: str | None = None, from_draft: str 
         "source_cv": "",
         "cv_name": "",
     }
-    if from_task:
+    if from_offer:
+        search = request.app.state.job_search
+        offer = search.lookup(search.imports, from_offer)
+        if not offer:
+            raise HTTPException(404, "Search import expired. Select the offer again.")
+        form_data.update(offer)
+    elif from_task:
         task = request.app.state.task_manager.get_task(from_task)
         if task and task.payload:
             job_payload = task.payload.get("job", {})

@@ -66,6 +66,14 @@ For file-based automation, the [batch API](docs/batch-api.md) accepts a TXT URL 
 
 ---
 
+## Job Search and providers
+
+The private workspace includes a [Job Search module](docs/job-search.md) for the read-only
+MCP endpoints of bezrobocie.co and CzyJestEldorado. It does not replace URL import or the
+CV pipeline. Providers are off by default and unavailable in demo accounts. The reference
+documents [deployment configuration](docs/job-search.md#configure-and-run), tool contracts,
+missing-data handling and how to add a provider.
+
 ## Per-CV Truth Lock switch
 
 Open a saved CV in **Edit CV** or its preview and set **Validation level** to **0** and apply. The page shows **OFF — manual CV**. **1** enables full source validation; any intermediate value (for example **0.5**) allows manual Skills while other sections stay source-validated. All intermediate values share that permission; they are not a probability of truth. You can then save your own headline, summary, skill names and existing experience/project text without profile-source validation. For example, manually entered `Azure AD` is retained exactly, without adding a proficiency label. The setting belongs to that document; new AI generation and other CVs keep Truth Lock on by default.

@@ -566,3 +566,7 @@ ins {
 .offer-salary form { display: grid; gap: .5rem; margin-block: .5rem; }
 .offer-salary > span { white-space: pre-line; }
 .offer-salary textarea, #salary-range { width: 100%; min-width: 0; min-height: 5.5em; }
+.job-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: .75rem; }
+.job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-block: .5rem; }
+.job-result { overflow-wrap: anywhere; }
+.job-result :is(p,h3) { margin-block: .4rem; }

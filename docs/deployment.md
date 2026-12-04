@@ -60,3 +60,10 @@ On deployment failure the script recreates the previous image and checks its hea
 After success `/var/lib/cvtailor-cd/current.yml` contains the digest pinned image and `previous-image` contains the previous image ID. Future manual Compose restarts must include `-f /var/lib/cvtailor-cd/current.yml` to retain the deployed version. Do not prune the previous image until the new release has been verified.
 
 The `push` trigger is limited to `main`; opening or updating a pull request does not deploy production. Existing `production` environment protection rules still apply, including any required reviewer approval configured in GitHub.
+
+## Optional Job Providers
+
+Both providers are disabled by default. See [Job Search configuration](job-search.md#configure-and-run)
+for Compose and K3s flags and the optional `cvtailor-job-providers` Secret. MCP needs outbound HTTPS
+from the app container to the two trusted provider hosts; it does not need an inbound service,
+new queue or settings on the PDF/browser workers.

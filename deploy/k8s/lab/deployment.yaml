@@ -68,6 +68,13 @@ spec:
                 name: cvtailor-config
             - secretRef:
                 name: cvtailor-secrets
+          env:
+            - name: BEZROBOCIE_MCP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cvtailor-job-providers
+                  key: bezrobocie-mcp-token
+                  optional: true
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
