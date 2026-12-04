@@ -7,7 +7,7 @@
 {% set offer = row.offer %}
 <article class="card job-result">
   <h3>{{ offer.title }}</h3>
-  <p>{{ offer.company or 'Employer not disclosed' }} · {{ offer.locations|join(', ') or 'Location unknown' }} · {{ offer.work_modes|join(', ') or 'Work mode unknown' }}</p>
+  <p>{{ offer.company or 'Employer not disclosed' }} · {{ offer.locations|join(', ') or 'Location unknown' }} · {{ offer.work_modes|join(', ') or 'Work mode unknown' }}{% if offer.work_countries %} · Work country: {{ offer.work_countries|join(', ') }}{% endif %}</p>
   {% if offer.seniority or offer.employment_types %}<p>{{ offer.seniority or 'Level unknown' }} · {{ offer.employment_types|join(', ') or 'Contract unknown' }}</p>{% endif %}
   {% for salary in offer.salaries %}
   <p>{{ salary.minimum if salary.minimum is not none else '?' }}–{{ salary.maximum if salary.maximum is not none else '?' }}
@@ -16,15 +16,23 @@
   <p class="muted">{{ providers[offer.provider] }}{% if offer.published_at %} · Published {{ offer.published_at.date() }}{% else %} · Publication date unknown{% endif %}
      {% if offer.is_expired %} · Expired{% elif offer.status == 'unknown' and not offer.expires_at %} · Expiry unknown{% endif %}{% if row.fresh %} · New{% endif %}{% if row.state %} · {{ row.state }}{% endif %}</p>
   {% if offer.technologies %}<p>{{ offer.technologies|join(', ') }}</p>{% endif %}
+  {% if offer.description %}<p class="muted">Full description available</p>{% endif %}
   {% if row.match is defined %}
   <p>Screening: {{ (row.match.matched|join(', ') or 'no verified tags matched') if offer.technologies else 'no technology tags supplied' }}{% if row.match.relevant_experience %} · related role in your profile{% endif %}</p>
   {% if row.match.unverified %}<p class="muted">Tags not verified in your Skills Bank: {{ row.match.unverified|join(', ') }}</p>{% endif %}
   {% endif %}
   {% if row.unknown %}<p class="muted">Could not check: {{ row.unknown|join(', ') }}</p>{% endif %}
   {% if offer.sources|length > 1 %}
-  <details><summary>Sources ({{ offer.sources|length }})</summary><ul>
+  <details><summary>Sources: {% for provider in offer.sources|map(attribute='provider')|unique %}{{ providers.get(provider, provider) }}{% if not loop.last %} · {% endif %}{% endfor %}</summary><ul>
   {% for source in offer.sources %}<li><a href="{{ source.url }}" rel="noreferrer">{{ providers.get(source.provider, source.provider) }}</a></li>{% endfor %}
-  </ul></details>
+  </ul>
+  {% if offer.provenance %}
+  <dl>{% for field, contributors in offer.provenance.items() %}
+    <dt>{{ field|replace('_', ' ')|capitalize }}</dt>
+    <dd>{% for source in contributors %}{{ providers.get(source.provider, source.provider) }}{% if not loop.last %} · {% endif %}{% endfor %}</dd>
+  {% endfor %}</dl>
+  {% endif %}
+  </details>
   {% endif %}
   <div class="job-actions">
     <a class="button secondary" href="{{ offer.source_url }}" rel="noreferrer">View offer</a>
@@ -56,8 +64,12 @@
 <form class="card" method="post" action="{{ root }}/job-search/search">{{ token() }}
   <div class="job-fields">
     <label>Job title / keywords <input name="phrase" maxlength="160" value="{{ query.phrase }}"></label>
-    <label>City <input name="city" maxlength="80" value="{{ query.city }}"></label>
-    <label>Work mode <select name="work_mode"><option value="">Any</option>{{ options([('remote','Remote'),('hybrid','Hybrid'),('office','On-site')], query.work_mode) }}</select></label>
+    <label>Cities <input name="cities" maxlength="484" value="{{ query.cities|join(', ') if query.cities else '' }}" placeholder="Enter cities, separated by commas"></label>
+    <label>Radius (km) <input name="radius_km" type="number" min="0" max="300" list="job-radius-options" value="{{ query.radius_km if query.radius_km is not none else '' }}"></label>
+    <datalist id="job-radius-options"><option value="25"><option value="50"><option value="100"></datalist>
+    <label>Work country (ISO code)
+      <input name="work_country" maxlength="2" pattern="[A-Za-z]{2}" placeholder="Any country" value="{{ query.work_country }}">
+    </label>
     <label>Experience level <select name="seniority"><option value="">Any</option>{{ options([('intern','Intern'),('junior','Junior'),('mid','Mid'),('senior','Senior'),('c_level','Executive')], query.seniority) }}</select></label>
     <label>Employment type <select name="contract"><option value="">Any</option>{{ options([('employment','UoP'),('b2b','B2B'),('mandate','Mandate'),('internship','Internship')], query.contract) }}</select></label>
     <label>Technologies (comma separated) <input name="technologies" maxlength="800" value="{{ query.technologies|join(', ') }}"></label>
@@ -65,6 +77,13 @@
     <label>Posted in the last N days <input name="posted_days" type="number" min="1" max="365" value="{{ query.posted_days or '' }}"></label>
     <label>Sort <select name="sort">{{ options([('match','Best match'),('newest','Newest'),('salary','Salary (nominal PLN/month)')], query.sort) }}</select></label>
   </div>
+  <fieldset><legend>Work modes (none selected means all)</legend>
+    {% for value, label in [('remote','Remote'),('hybrid','Hybrid'),('office','On-site')] %}
+    <label><input type="checkbox" name="work_modes" value="{{ value }}" {% if value in query.work_modes %}checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+  </fieldset>
+  <label><input type="checkbox" name="remote_anywhere" value="true" {% if query.remote_anywhere %}checked{% endif %}> Include remote jobs regardless of location</label>
+  <p class="muted">Remote still respects the work country. Radius is straight-line distance around each known Polish city. Unknown locations or work countries need verification.</p>
   <fieldset><legend>Sources</legend>{% for id, name in providers.items() %}
   <label><input type="checkbox" name="providers" value="{{ id }}" {% if id not in enabled %}disabled{% elif not query.providers or id in query.providers %}checked{% endif %}> {{ name }}{% if id not in enabled %} (disabled){% endif %}</label>
   {% endfor %}</fieldset>
@@ -81,7 +100,12 @@
   <h2 id="job-results-heading">Search results ({{ results|length }})</h2>
   <p class="muted">Screening uses verified skills and related roles. It is not an ATS score or hiring prediction. Providers may exclude unknown values when filtering; local filters retain and label unknown values.</p>
   {% for id, notice in batch.notices.items() %}<p role="status">{{ providers[id] }}: {{ notice }}</p>{% endfor %}
-  {% for row in results %}{{ offer_card(row, batch_key) }}{% else %}<p>No matching results on this page.</p>{% endfor %}
+  {% for row in results if not row.geography_unverified %}{{ offer_card(row, batch_key) }}{% else %}<p>No results with confirmed location filters on this page.</p>{% endfor %}
+  {% if results|selectattr('geography_unverified')|list %}
+  <h3>Location or work country not verified</h3>
+  <p class="muted">These listings are not confirmed matches for your location settings. Check the original offer for eligibility.</p>
+  {% for row in results if row.geography_unverified %}{{ offer_card(row, batch_key) }}{% endfor %}
+  {% endif %}
   {% if batch.cursors %}<form method="post" action="{{ root }}/job-search/search">{{ token() }}
     <input type="hidden" name="previous_id" value="{{ batch_key }}"><button class="secondary" type="submit">Load next page</button>
   </form>{% endif %}

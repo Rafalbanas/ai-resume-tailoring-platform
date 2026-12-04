@@ -68,8 +68,30 @@ Verification on 2026-12-04:
 
 Public bezrobocie tests found that the server lists profile and application tools too.
 CVTailor ignores those tools, even if they are visible or authorized. It passes
-`useMyProfile: false` to its search tool. For Eldorado, which does not advertise an
-MCP details tool, choosing a job invokes the existing URL importer.
+`useMyProfile: false` to its search tool. Eldorado advertises only `search_jobs`.
+Its live `#493426` response (PAS-X MES L2 Support Engineer, ALGOTEQUE Innovation Hub)
+had neither a full description nor an external posting URL, in either response envelope.
+The Eldorado page returned HTTP 403 to the application. The same posting in
+bezrobocie.co matched employer, title, publication timestamp, mode and technology;
+its `get_job` returned the complete description and the No Fluff Jobs source URL.
+The existing No Fluff Jobs extractor also recovered the full text directly.
+
+Search merges metadata from unique cross-posts already present in the results
+and records which provider contributed each field. It matches either an explicit
+posting link plus consistent title/employer, or exact title/employer plus a
+sub-second publication timestamp, compatible cities, shared work mode and
+technology. Ambiguous peers are left separate. Known salary ranges retain their
+individual tax basis and contract. The Sources disclosure shows both links and
+field provenance when several records contributed.
+
+On selection, CVTailor prefers a full MCP description when available. It can recover a
+strictly matching posting using enabled bezrobocie.co, then use an existing source
+portal extractor or the selected offer URL. It never uses a similar title alone.
+Repeated or concurrent lookups share a bounded per-account cache (up to 10 minutes
+for successful lookups, 15 seconds for provider failures). Newly verified metadata
+is used in subsequent searches and saved-result views during that window. No detail
+requests are made for every result. If all allowed paths fail, New match opens with
+metadata only and asks for the full description, not portal tags.
 
 ## Behavior and limits
 
@@ -85,14 +107,34 @@ MCP details tool, choosing a job invokes the existing URL importer.
   or unmatched contract bands are not treated as zeros. Without a selected
   contract, salary sorting only uses the provider's nominal summary. With a
   contract, gross, net and unknown tax bases are sorted in separate groups.
+- Work modes and comma-separated locations are OR filters within each group.
+  Radius is straight-line distance around each named city; it is not driving
+  distance. The default work country is `PL` and can be changed or cleared.
+  **Include remote jobs regardless of location** bypasses only city and radius;
+  offers explicitly restricted to other countries are excluded. Undisclosed
+  work-country eligibility is listed separately, not called a confirmed match.
+  Providers' search results often omit this field; bezrobocie details can expose
+  it even for postings without cities. The published country is a work-location
+  signal, not a check of residence, tax or work-permit eligibility.
+- Verified native filters: Eldorado accepts a `workModes` array but no city or
+  radius parameters; bezrobocie accepts one `workplace`, one `city` and one
+  `radiusKm`. For mixed searches with the remote option, a dedicated first-page
+  remote query does not send city/radius, and the main query preserves the local
+  branch. Multiple cities are checked locally against bounded results. Neither
+  branch guarantees exhaustive coverage; continuation follows the main query.
+- The offline Polish city index is derived from [GeoNames `cities500`](https://download.geonames.org/export/dump/)
+  (2026-12-04, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+  It keeps Polish populated-place names and coordinates, with no external geocoding
+  calls. Regenerate with `python scripts/refresh_job_cities.py cities500.zip`.
+  Uncovered or ambiguous cities are not assigned a guessed distance.
 - Matching compares job tags against eligible Skills Bank entries and looks for
   related profile roles. Location, working mode, level, and salary choices are
   per-search filters, not inferred candidate facts. It is not ATS scoring. Examples
   of search phrases: Application Support Engineer, Production Support Engineer,
   Technical Support Engineer, IT Systems Administrator, Cloud Support Engineer,
   Junior DevOps Engineer.
-- Sources are retained when offers share an ID/URL or match a conservative
-  cross-provider fingerprint. An outage never expires an offer. Explicit expiry or
+- Sources are retained when offers share an ID or satisfy the cross-provider
+  identity checks. An outage never expires an offer. Explicit expiry or
   inactivity can block import; undisclosed expiration is unknown.
 - Saved offers, recorded statuses, saved searches and bounded seen IDs are in
   `job-search.json` in the account's data directory. Search batches/import handoffs

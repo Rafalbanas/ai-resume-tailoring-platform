@@ -6,6 +6,12 @@
   <div class="truth-badge"><span>✓</span><div><strong>Truth Lock active</strong><small>Only master profile facts can reach the CV</small></div></div>
 </section>
 {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+{% if offer_manual_description %}
+<div class="alert" role="status">
+  The offer site did not provide a complete description to CVTailor. The role and link were imported.
+  <a href="{{ job_url }}" rel="noreferrer" target="_blank">Open the original offer</a> and paste its full description below before running the analysis.
+</div>
+{% endif %}
 <form action="{{ app_root_path|default('') }}/settings/fallback" method="post" class="fallback-settings">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <label><input type="checkbox" name="enabled" {% if fallback_enabled %}checked{% endif %}> Automatic fallback</label>

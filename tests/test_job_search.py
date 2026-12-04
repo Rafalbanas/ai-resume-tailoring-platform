@@ -11,7 +11,7 @@ from app.models.job import JobExtraction
 from app.models.job_search import JobSearchQuery
 from app.services.job_mcp import BEZ_PRIVATE, BEZ_PUBLIC, MCPError
 from app.services.job_providers import MCPJobProvider, ProviderCapabilities, ProviderPage, normalize
-from app.services.job_search import JobSearchService, deduplicate, filter_offer
+from app.services.job_search import JobSearchService, deduplicate, filter_offer, matching_cross_post
 from app.services.task_manager import TaskManager, TaskStatus
 from tests.test_queue_controls import login
 
@@ -93,7 +93,7 @@ async def test_pagination_preserves_results_and_cursor_failure(monkeypatch):
     assert len(finished.offers) == 2 and not finished.cursors
 
 
-async def test_handoff_does_not_analyze_eldorado_metadata_as_a_full_description():
+async def test_handoff_opens_existing_form_without_eldorado_metadata_as_description():
     from types import SimpleNamespace
 
     service = JobSearchService(main.get_settings())
@@ -102,9 +102,144 @@ async def test_handoff_does_not_analyze_eldorado_metadata_as_a_full_description(
     extract = AsyncMock(return_value=JobExtraction(
         source=eld.source_url, extraction_method='manual_required', job_description=DESCRIPTION,
     ))
-    with pytest.raises(MCPError, match='complete offer description'):
-        await service.prepare(eld, SimpleNamespace(extract=extract), 10_000)
+    key = await service.prepare(eld, SimpleNamespace(extract=extract), 10_000)
+    form = service.lookup(service.imports, key)
+    assert form['offer_manual_description'] and form['job_description'] == ''
+    assert form['job_url'] == eld.source_url and form['role'] == eld.title
+
+
+@pytest.mark.parametrize('details_available', [True, False])
+async def test_handoff_recovers_only_a_strong_cross_post_and_tries_published_portal(details_available):
+    from types import SimpleNamespace
+
+    eld = normalize({'url': 'https://czyjesteldorado.pl/praca/493426-synthetic',
+                     'title': 'MES Support Engineer', 'company': 'Synthetic Lab',
+                     'posted_at': '2026-12-02T15:02:59Z', 'keywords': ['MES'], 'work_modes': ['remote']}, 'eldorado')
+    source = 'https://nofluffjobs.com/pl/job/synthetic'
+    cross = offer(title=eld.title, publishedAt='2026-12-02T15:02:59.186Z', technologies=['MES'], workplace='remote',
+                  sources=[{'source': 'nofluffjobs', 'url': source}])
+    unrelated = cross.model_copy(update={'published_at': None})
+    assert not matching_cross_post(eld, unrelated)
+    assert matching_cross_post(eld, cross)
+    combined, = deduplicate([eld, cross])
+    assert combined.provider == 'bezrobocie' and len(combined.sources) == 3
+    assert {s.provider for s in combined.provenance['title']} == {'eldorado', 'bezrobocie'}
+    bez = provider()
+    bez.search.return_value = ProviderPage([cross])
+    if details_available:
+        bez.details.return_value = cross.model_copy(update={'description': DESCRIPTION, 'work_countries': ['PL']})
+    else:
+        bez.details.side_effect = MCPError('Details unavailable')
+    service = JobSearchService(main.get_settings())
+    service.providers['bezrobocie'] = bez
+    extract = AsyncMock(return_value=JobExtraction(source=source, extraction_method='html',
+                                                    job_description=DESCRIPTION))
+    key = await service.prepare(eld, SimpleNamespace(extract=extract), 10_000)
+    form = service.lookup(service.imports, key)
+    assert form['job_description'] == DESCRIPTION and not form['offer_manual_description']
+    if details_available:
+        extract.assert_not_awaited()
+    else:
+        extract.assert_awaited_once_with(source)
+        assert form['job_url'] == source
+    enriched = service.enriched_offer(eld)
+    assert enriched.description == DESCRIPTION
+    assert enriched.provenance['description'][0].url == (URL if details_available else source)
+
+
+async def test_several_plausible_cross_posts_are_not_combined_or_used_as_description():
+    from types import SimpleNamespace
+
+    eld = normalize({'url': 'https://czyjesteldorado.pl/praca/493426-synthetic',
+                     'title': 'MES Support Engineer', 'company': 'Synthetic Lab',
+                     'posted_at': '2026-12-02T15:02:59Z', 'keywords': ['MES'], 'work_modes': ['remote']}, 'eldorado')
+    candidates = [
+        offer(title=eld.title, id=str(i), detailUrl=f'https://bezrobocie.co/oferta/synthetic-{i}',
+              publishedAt='2026-12-02T15:02:59.186Z', technologies=['MES'], workplace='remote')
+        for i in range(2)
+    ]
+    assert len(deduplicate([eld, *candidates])) == 3
+    service = JobSearchService(main.get_settings())
+    bez = provider()
+    service.providers['bezrobocie'] = bez
+    extract = AsyncMock(return_value=JobExtraction(source=eld.source_url, extraction_method='manual_required'))
+    key = await service.prepare(eld, SimpleNamespace(extract=extract), 10_000, candidates)
+    bez.details.assert_not_awaited()
+    result = service.lookup(service.imports, key)
+    assert result['offer_manual_description'] and result['job_description'] == ''
+
+
+async def test_parallel_detail_requests_share_one_provider_call():
+    from types import SimpleNamespace
+
+    service = JobSearchService(main.get_settings())
+    bez = provider()
+    service.providers['bezrobocie'] = bez
+    candidate = offer()
+    results = await asyncio.gather(*(service.prepare(candidate, SimpleNamespace(), 10_000) for _ in range(4)))
+    assert len(set(results)) == 4  # each browser gets its own handoff
+    bez.details.assert_awaited_once()
+
+
+async def test_country_discovered_on_selection_blocks_ineligible_remote_offer():
+    from types import SimpleNamespace
+
+    service = JobSearchService(main.get_settings())
+    bez = provider()
+    candidate = offer(workplace='remote')
+    bez.details.return_value = candidate.model_copy(update={'work_countries': ['DE'], 'description': DESCRIPTION})
+    service.providers['bezrobocie'] = bez
+    with pytest.raises(MCPError, match='selected work country'):
+        await service.prepare(candidate, SimpleNamespace(), 10_000, work_country='PL')
+    assert service.enriched_offer(candidate).work_countries == ['DE']
     assert not service.imports
+
+
+def test_combined_locations_radius_modes_and_remote_override():
+    now = datetime.now(UTC)
+    query = JobSearchQuery(cities=['Katowice', 'Krakow'], radius_km=20, work_modes=['remote', 'hybrid'], work_country='')
+    assert filter_offer(offer(workplace='hybrid', cities=['Sosnowiec']), query, now) == []
+    assert filter_offer(offer(workplace='hybrid', cities=['Kraków']), query, now) == []
+    assert filter_offer(offer(workplace='remote', cities=['Gdańsk']), query, now) == []
+    assert filter_offer(offer(workplace='remote'), query, now) == []
+    assert filter_offer(offer(workplace='office', cities=['Katowice']), query, now) is None
+    assert filter_offer(offer(workplace='hybrid', cities=['Gdańsk']), query, now) is None
+    assert filter_offer(offer(workplace='hybrid', cities=['Synthetic Hamlet']), query, now) == ['location / distance']
+    strict = query.model_copy(update={'remote_anywhere': False})
+    assert filter_offer(offer(workplace='remote', cities=['Gdańsk']), strict, now) is None
+    hybrid_only = query.model_copy(update={'work_modes': ['hybrid']})
+    assert filter_offer(offer(workplace='remote', cities=['Gdańsk']), hybrid_only, now) is None
+    poland = query.model_copy(update={'work_country': 'PL'})
+    remote = offer(workplace='remote', cities=['Gdańsk'])
+    assert filter_offer(remote.model_copy(update={'work_countries': ['DE']}), poland, now) is None
+    assert filter_offer(remote.model_copy(update={'work_countries': ['PL']}), poland, now) == []
+    assert filter_offer(remote, poland, now) == ['work country']
+    legacy = JobSearchQuery.model_validate({'city': 'Katowice', 'work_mode': 'remote'})
+    assert legacy.cities == ['Katowice'] and legacy.work_modes == ['remote'] and not legacy.remote_anywhere
+
+
+async def test_remote_boost_is_independent_of_location_and_preserves_partial_results():
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    tools = {'search_jobs': {'inputSchema': {'properties': dict.fromkeys(
+        ['query', 'city', 'radiusKm', 'workplace', 'limit', 'sort', 'useMyProfile'])},
+        'annotations': {'readOnlyHint': True}}}
+    call = AsyncMock(side_effect=[{'items': [{'title': 'Linux Engineer', 'id': 'synthetic', 'detailUrl': URL}]},
+                                 MCPError('Remote unavailable')])
+
+    @asynccontextmanager
+    async def connect():
+        yield SimpleNamespace(tools=AsyncMock(return_value=tools), call=call)
+
+    provider = MCPJobProvider('bezrobocie', SimpleNamespace(url=BEZ_PUBLIC, connect=connect))
+    result = await provider.search(JobSearchQuery(phrase='Linux', cities=['Katowice'], radius_km=25,
+                                                work_modes=['remote', 'hybrid']))
+    first, second = [entry.args[-1] for entry in call.await_args_list]
+    assert 'workplace' not in first and second['workplace'] == 'remote'
+    assert first['city'] == 'Katowice' and first['radiusKm'] == 25
+    assert 'city' not in second and 'radiusKm' not in second
+    assert len(result.offers) == 1 and result.warning
 
 
 def test_search_ui_saved_states_and_export_use_existing_pipeline(monkeypatch):

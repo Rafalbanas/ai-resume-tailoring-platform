@@ -78,6 +78,7 @@ def normalize(row, provider: ProviderID, *, detail=False):
     if not oid:
         return None
     status = 'unknown'
+    countries = []
     expires = None
     if bez:
         labels = _list(row.get('technologies'))
@@ -85,6 +86,10 @@ def normalize(row, provider: ProviderID, *, detail=False):
         workplace = _words([row.get('workplace')])
         cities = _words([loc.get('city') for loc in _list(row.get('locations'))[:80] if isinstance(loc, dict)]
                         if detail else row.get('cities'))
+        if detail:
+            countries = [code for code in _words([loc.get('country') for loc in _list(row.get('locations'))[:80]
+                                                 if isinstance(loc, dict)])
+                         if len(code) == 2 and code.isascii() and code.isalpha() and code.isupper()]
         salary = []
         monthly = row.get('salaryMonthlyPln')
         # Aggregate display values do not identify a tax basis or contract.
@@ -125,8 +130,9 @@ def normalize(row, provider: ProviderID, *, detail=False):
     raw_description = row.get('description') if detail else None
     description = raw_description.strip() or None if isinstance(raw_description, str) else None
     sections = extract_sections(description)[0] if description and len(description) <= 30_000 else []
-    return JobOffer(external_id=oid, provider=provider, title=title, company=_text(row.get('company'), 150),
-                    locations=cities, work_modes=workplace, employment_types=[_contract(t) for t in contracts],
+    offer = JobOffer(external_id=oid, provider=provider, title=title, company=_text(row.get('company'), 150),
+                    locations=cities, work_countries=countries, work_modes=workplace,
+                    employment_types=[_contract(t) for t in contracts],
                     seniority=_text(row.get('seniority')), salaries=salary, technologies=tags,
                     description=description,
                     requirements=[u.name for u in sections if u.category in {'mandatory', 'preferred', 'nice_to_have'}
@@ -135,6 +141,12 @@ def normalize(row, provider: ProviderID, *, detail=False):
                     benefits=[u.name for u in sections if u.category == 'benefits'] or None,
                     published_at=published, expires_at=expires, status=status, fetched_at=datetime.now(UTC),
                     source_url=url, application_url=apply_url, sources=sources)
+    fields = ('title', 'company', 'description', 'published_at', 'expires_at', 'locations', 'work_modes',
+              'work_countries', 'employment_types', 'seniority', 'salaries', 'technologies', 'application_url')
+    offer.provenance = {field: sources[:1] for field in fields if getattr(offer, field)}
+    if status != 'unknown':
+        offer.provenance['status'] = sources[:1]
+    return offer
 
 
 @dataclass(frozen=True)
@@ -151,6 +163,7 @@ class ProviderPage:
     offers: list[JobOffer]
     cursor: str | None = None
     truncated: bool = False
+    warning: str | None = None
 
 
 class JobProvider(Protocol):
@@ -200,48 +213,77 @@ class MCPJobProvider:
         async with self.client.connect() as session:
             tools = await session.tools()
             props = self._checked_search(tools)
-            if self.id == 'bezrobocie':
-                args = {'query': query.phrase, 'city': query.city, 'useMyProfile': False,
-                        'sort': 'salary' if query.sort == 'salary' else 'newest', 'limit': self.caps.result_limit}
-                if query.work_mode:
-                    args['workplace'] = query.work_mode
-                if query.seniority:
-                    args['seniority'] = query.seniority
-                if query.contract:
-                    args['contract'] = [{'employment': 'permanent'}.get(query.contract, query.contract)]
-                if len(query.technologies) == 1:
-                    args['skill'] = query.technologies[0]
-                if cursor and self.private and 'cursor' in props:
-                    args['cursor'] = cursor
-                data = await session.call(tools, 'search_jobs', {
-                    k: v for k, v in args.items() if k in props and v != ''})
-                items = data.get('items')
-                truncated = data.get('truncated') is True or data.get('hasMore') is True
-                next_cursor = _text(data.get('nextCursor'), 2000) if self.private and 'cursor' in props and data.get('hasMore') is True else None
-            else:
-                args = {'phrase': query.phrase,
-                        'sortOrder': {'salary': 'best_paid', 'newest': 'newest', 'match': 'recommended'}[query.sort]}
-                if query.work_mode:
-                    args['workModes'] = [query.work_mode]
-                if query.contract:
-                    args['contractTypes'] = [{'employment': 'employment_contract', 'mandate': 'mandate_contract'}
-                                             .get(query.contract, query.contract)]
-                if query.seniority:
-                    args['seniority'] = [query.seniority]
-                if query.posted_days in {1, 3, 7, 14, 30}:
-                    args['postedWithin'] = '24h' if query.posted_days == 1 else f'{query.posted_days}d'
-                data = await session.call(tools, 'search_jobs', {k: v for k, v in args.items() if k in props})
-                items = data.get('jobs')
-                total, shown = data.get('total_results'), data.get('shown_results')
-                truncated = type(total) is int and type(shown) is int and total > shown
-                next_cursor = None
-            if not isinstance(items, list):
-                raise MCPError('Provider returned an invalid offer list.')
-            offers = [offer for row in items[:self.caps.result_limit] if (offer := normalize(row, self.id))]
-            if items and not offers:
-                raise MCPError('Provider returned no readable offer records.')
-            return ProviderPage(offers, next_cursor if next_cursor != cursor else None,
-                                truncated or len(items) > len(offers))
+            mode_param = 'workplace' if self.id == 'bezrobocie' else 'workModes'
+            modes = query.work_modes
+            remote_boost = bool(not cursor and query.cities and query.remote_anywhere and
+                                (not modes or 'remote' in modes) and modes != ['remote'] and mode_param in props)
+            includes_remote = not modes or 'remote' in modes
+            # A single eligible city can narrow the bounded main bezrobocie
+            # page if a separate unrestricted remote branch accounts for it.
+            city_filter = (len(query.cities) == 1 and
+                           (not query.remote_anywhere or not includes_remote or
+                            (modes != ['remote'] and mode_param in props)))
+            page = await self._search_page(session, tools, props, query, modes, cursor, local=city_filter)
+            if remote_boost:
+                try:
+                    remote = await self._search_page(session, tools, props, query, ['remote'], None)
+                except MCPError:
+                    page.warning = 'The separate remote search failed; the main results are still available.'
+                else:
+                    # Preserve the main results/continuation, plus a bounded
+                    # first page dedicated to remote offers without a city.
+                    page.offers = remote.offers + page.offers
+                    page.truncated |= remote.truncated
+            return page
+
+    async def _search_page(self, session, tools, props, query, modes, cursor, *, local=False):
+        if self.id == 'bezrobocie':
+            args = {'query': query.phrase, 'useMyProfile': False,
+                    'sort': 'salary' if query.sort == 'salary' else 'newest', 'limit': self.caps.result_limit}
+            if len(modes) == 1:
+                args['workplace'] = modes[0]
+            if local and 'city' in props and (not query.radius_km or 'radiusKm' in props):
+                args['city'] = query.cities[0]
+                if query.radius_km:
+                    args['radiusKm'] = query.radius_km
+            if query.seniority:
+                args['seniority'] = query.seniority
+            if query.contract:
+                args['contract'] = [{'employment': 'permanent'}.get(query.contract, query.contract)]
+            if len(query.technologies) == 1:
+                args['skill'] = query.technologies[0]
+            if cursor and self.private and 'cursor' in props:
+                args['cursor'] = cursor
+            data = await session.call(tools, 'search_jobs', {
+                k: v for k, v in args.items() if k in props and v != ''})
+            items = data.get('items')
+            truncated = data.get('truncated') is True or data.get('hasMore') is True
+            continuation = self.private and 'cursor' in props and data.get('hasMore') is True
+            next_cursor = _text(data.get('nextCursor'), 2000) if continuation else None
+        else:
+            args = {'phrase': query.phrase,
+                    'sortOrder': {'salary': 'best_paid', 'newest': 'newest', 'match': 'recommended'}[query.sort]}
+            if modes:
+                args['workModes'] = modes
+            if query.contract:
+                args['contractTypes'] = [{'employment': 'employment_contract', 'mandate': 'mandate_contract'}
+                                         .get(query.contract, query.contract)]
+            if query.seniority:
+                args['seniority'] = [query.seniority]
+            if query.posted_days in {1, 3, 7, 14, 30}:
+                args['postedWithin'] = '24h' if query.posted_days == 1 else f'{query.posted_days}d'
+            data = await session.call(tools, 'search_jobs', {k: v for k, v in args.items() if k in props})
+            items = data.get('jobs')
+            total, shown = data.get('total_results'), data.get('shown_results')
+            truncated = type(total) is int and type(shown) is int and total > shown
+            next_cursor = None
+        if not isinstance(items, list):
+            raise MCPError('Provider returned an invalid offer list.')
+        offers = [offer for row in items[:self.caps.result_limit] if (offer := normalize(row, self.id))]
+        if items and not offers:
+            raise MCPError('Provider returned no readable offer records.')
+        return ProviderPage(offers, next_cursor if next_cursor != cursor else None,
+                            truncated or len(items) > len(offers))
 
     async def details(self, offer):
         if self.id != 'bezrobocie':

@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from app.models.job_search import JobOffer, JobSearchQuery, JobState, ProviderID
+from app.models.job_search import JobOffer, JobSearchQuery, JobState, ProviderID, WorkMode
 from app.routes.web import context, guard
 from app.services.job_mcp import MCPError
 from app.services.job_search import PROVIDER_NAMES, filter_offer, identities, screening
@@ -71,6 +71,7 @@ def _rows(state, batch, *, remember=False):
     saved = [(key, record, identities(JobOffer.model_validate(record['offer'])))
              for key, record in data['jobs'].items()]
     for key, offer in batch.offers.items():
+        offer = state.job_search.enriched_offer(offer)
         unknown = filter_offer(offer, batch.query, now)
         if unknown is None or offer.is_expired:
             continue
@@ -84,7 +85,8 @@ def _rows(state, batch, *, remember=False):
             continue
         seen.update(hashes)
         rows.append(dict(key=key, offer=offer, unknown=unknown, match=screening(offer, state.skills_bank, state.profile),
-                         fresh=fresh, state=matching.get('status')))
+                         fresh=fresh, state=matching.get('status'),
+                         geography_unverified=any(label.startswith(('location', 'work country')) for label in unknown)))
     def rank(row):
         offer = row['offer']
         posted = offer.published_at.timestamp() if offer.published_at else 0
@@ -124,6 +126,11 @@ async def search_page(
     phrase: Annotated[str, Form(max_length=160)] = '',
     city: Annotated[str, Form(max_length=80)] = '',
     work_mode: Annotated[str, Form()] = '',
+    cities: Annotated[str, Form(max_length=484)] = '',
+    radius_km: Annotated[int | None, Form(ge=0, le=300)] = None,
+    work_modes: Annotated[list[WorkMode] | None, Form()] = None,
+    remote_anywhere: Annotated[bool, Form()] = False,
+    work_country: Annotated[str, Form(max_length=2)] = '',
     seniority: Annotated[str, Form()] = '',
     contract: Annotated[str, Form()] = '',
     salary_min: Annotated[str, Form(max_length=7)] = '',
@@ -152,7 +159,9 @@ async def search_page(
                 raise HTTPException(404, 'Saved search not found.')
             query = JobSearchQuery.model_validate(saved['query'])
         else:
-            query = JobSearchQuery(phrase=phrase.strip(), city=city, work_mode=work_mode or None,
+            query = JobSearchQuery(phrase=phrase.strip(), cities=[c.strip() for c in (cities or city).split(',') if c.strip()],
+                                   radius_km=radius_km, work_modes=work_modes or ([work_mode] if work_mode else []),
+                                   remote_anywhere=remote_anywhere, work_country=work_country.upper(),
                                    seniority=seniority or None, contract=contract or None, salary_min=salary_min or None,
                                    technologies=[v.strip() for v in technologies.split(',') if v.strip()],
                                    posted_days=posted_days or None, providers=providers or [], sort=sort,
@@ -187,8 +196,10 @@ async def select_offer(request: Request, offer_key: Annotated[str, Form(max_leng
                        batch_key: Annotated[str, Form(max_length=32)] = ''):
     state = _state(request)
     offer = _offer(state, batch_key, offer_key, state.job_search_storage.read())
+    batch = _batch(state, batch_key) if batch_key else None
     try:
-        key = await state.job_search.prepare(offer, state.job_extractor, state.settings.max_job_description_chars)
+        key = await state.job_search.prepare(offer, state.job_extractor, state.settings.max_job_description_chars,
+                                             batch.offers.values() if batch else (), batch.query.work_country if batch else '')
     except MCPError as exc:
         batch = _batch(state, batch_key) if batch_key else None
         rows = await run_in_threadpool(_rows, state, batch) if batch else ()
@@ -202,7 +213,7 @@ async def save_offer(request: Request, offer_key: Annotated[str, Form(max_length
                      batch_key: Annotated[str, Form(max_length=32)] = ''):
     state = _state(request)
     with state.job_search_storage.edit() as data:
-        offer = _offer(state, batch_key, offer_key, data)
+        offer = state.job_search.enriched_offer(_offer(state, batch_key, offer_key, data))
         keys = identities(offer)
         alias = next((k for k, record in data['jobs'].items()
                       if keys & identities(JobOffer.model_validate(record['offer']))), offer_key)
