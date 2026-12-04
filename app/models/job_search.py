@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 ProviderID = Literal['bezrobocie', 'eldorado']
 WorkMode = Literal['remote', 'hybrid', 'office']
@@ -12,8 +12,11 @@ FilterText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=
 
 class JobSearchQuery(BaseModel):
     phrase: str = Field(default='', max_length=160)
-    city: FilterText = ''
-    work_mode: WorkMode | None = None
+    cities: list[FilterText] = Field(default_factory=list, max_length=6)
+    radius_km: int | None = Field(default=None, ge=0, le=300)
+    work_modes: list[WorkMode] = Field(default_factory=list, max_length=3)
+    remote_anywhere: bool = True
+    work_country: str = Field(default='PL', pattern=r'^(?:[A-Z]{2})?$')
     seniority: Literal['intern', 'junior', 'mid', 'senior', 'c_level'] | None = None
     contract: Contract | None = None
     salary_min: int | None = Field(default=None, ge=0, le=1_000_000)
@@ -23,6 +26,29 @@ class JobSearchQuery(BaseModel):
     sort: Literal['match', 'newest', 'salary'] = 'match'
     hide_rejected: bool = True
     new_only: bool = False
+
+    @model_validator(mode='before')
+    @classmethod
+    def legacy_filters(cls, data):
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if 'cities' not in data and data.get('city'):
+            data['cities'] = [data['city']]
+        if 'work_modes' not in data and data.get('work_mode'):
+            data['work_modes'] = [data['work_mode']]
+        if 'remote_anywhere' not in data and ('city' in data or 'work_mode' in data):
+            data['remote_anywhere'] = False
+            data.setdefault('work_country', '')
+        return data
+
+    @model_validator(mode='after')
+    def canonical_filters(self):
+        self.cities = list(dict.fromkeys(city for city in self.cities if city))
+        self.work_modes = list(dict.fromkeys(self.work_modes))
+        if self.radius_km and not self.cities:
+            raise ValueError('Enter at least one city to use a radius.')
+        return self
 
 
 class SalaryBand(BaseModel):
@@ -45,6 +71,7 @@ class JobOffer(BaseModel):
     title: str
     company: str | None = None
     locations: list[str] = Field(default_factory=list)
+    work_countries: list[str] = Field(default_factory=list)
     work_modes: list[str] = Field(default_factory=list)
     employment_types: list[str] = Field(default_factory=list)
     seniority: str | None = None
@@ -60,6 +87,8 @@ class JobOffer(BaseModel):
     source_url: str
     application_url: str | None = None
     sources: list[OfferSource] = Field(default_factory=list)
+    provenance: dict[str, list[OfferSource]] = Field(default_factory=dict)
+    provider_keys: list[str] = Field(default_factory=list)
     status: Literal['active', 'expired', 'unknown'] = 'unknown'
 
     @property
