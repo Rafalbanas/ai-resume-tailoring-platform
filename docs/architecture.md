@@ -4,6 +4,10 @@
 flowchart LR
     B[Mobile / desktop browser] --> F[FastAPI + Jinja2]
     F -->|single supplied URL| E[SSRF-safe job extractor]
+    F -->|explicit search| S[Job Search service]
+    S --> MCP[Read-only MCP provider registry]
+    S -->|local screening and deduplication| F
+    S -->|selected offer only| E
     E --> H[httpx + JSON-LD / HTML adapters]
     E -. JavaScript fallback .-> PW[Safe Playwright renderer]
     F -->|router / fallback| R[ResilientAIProvider]
@@ -24,6 +28,9 @@ flowchart LR
     V --> DOCX[python-docx DOCX]
     V --> FS[Local application history]
 ```
+
+See [Job Search](job-search.md) for the MCP transport boundary, provider contracts and
+account-local saved searches. Only a selected offer reaches the existing analysis form.
 
 The provider boundary is `AIProvider` coordinated by `ResilientAIProvider`. Supported providers include:
 - `OllamaProvider`: direct local Ollama inference via `POST /api/chat`.

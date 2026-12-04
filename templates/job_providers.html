@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+{% set root = app_root_path|default('') %}
+<h1>Job Providers</h1>
+<p><a href="{{ root }}/job-search">Back to Job Search</a></p>
+<p>Provider access is configured on the server. Credentials are never shown on this page.</p>
+{% for id, name in providers.items() %}
+{% set record = status.get(id, {}) %}
+<section class="card"><h2>{{ name }}</h2>
+  <p>{{ 'Enabled' if id in enabled else 'Disabled' }} · {{ bez_mode if id == 'bezrobocie' else 'public' }}</p>
+  {% if id in config_errors %}<p role="alert">{{ config_errors[id] }}</p>{% endif %}
+  {% if id in enabled %}
+  <p>Connection: {{ record.error or ('Connected' if record.last_success else 'Not tested') }}</p>
+  <p>Last successful connection: {{ record.last_success or 'Unknown' }}</p>
+  {% if record.caps %}<p>Search · {{ record.caps.result_limit }} results per request{% if record.caps.details %} · Details{% endif %}{% if record.caps.pagination %} · Pagination{% endif %}</p>{% endif %}
+  <form method="post" action="{{ root }}/job-search/providers/test">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="provider" value="{{ id }}">
+    <button class="secondary" type="submit">Test connection</button>
+  </form>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

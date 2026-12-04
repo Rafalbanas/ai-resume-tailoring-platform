@@ -64,6 +64,9 @@
         "JOB_FETCH_MAX_BYTES": "2000000",
         "JOB_FETCH_MAX_REDIRECTS": "3",
         "JOB_FETCH_PLAYWRIGHT_ENABLED": "true",
+        "BEZROBOCIE_MCP_ENABLED": "false",
+        "BEZROBOCIE_MCP_URL": "https://bezrobocie.co/api/mcp/public",
+        "ELDORADO_MCP_ENABLED": "false",
         "CVTAILOR_PORT": "18000",
         "PYTHONPATH": "/app",
         "DEMO_DATA_DIR": "/app/demo-data",
@@ -267,6 +270,16 @@
                   }
                 ],
                 "env": [
+                  {
+                    "name": "BEZROBOCIE_MCP_TOKEN",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "cvtailor-job-providers",
+                        "key": "bezrobocie-mcp-token",
+                        "optional": true
+                      }
+                    }
+                  },
                   {
                     "name": "PROCESSING_TOKEN",
                     "valueFrom": {

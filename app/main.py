@@ -24,12 +24,15 @@ from app.core.security import FixedWindowLimiter, new_csrf_token, validate_csrf
 from app.routes.batches import router as batch_router
 from app.routes.benchmarks import router as benchmark_router
 from app.routes.custom_cvs import router as custom_cv_router
+from app.routes.job_search import router as job_search_router
 from app.routes.web import router
 from app.services.auth_store import AuthStore
 from app.services.diagnostics import DiagnosticLogStore
 from app.services.docx_generator import generate_docx
 from app.services.gemini_provider import GeminiProvider
 from app.services.job_extractors import JobExtractorService
+from app.services.job_search import JobSearchService
+from app.services.job_search_storage import JobSearchStorage
 from app.services.login_limiter import LoginLimiter
 from app.services.mock_provider import MockAIProvider
 from app.services.n8n_provider import N8NGeminiProvider
@@ -86,6 +89,8 @@ async def instance_lifespan(app: FastAPI):
         ENDPOINT.reset(processing_token)
     app.state.profile_photo = ProfilePhotoStore(settings.profile_photo_path, settings.profile_photo_max_bytes)
     app.state.job_extractor = JobExtractorService(settings)
+    app.state.job_search = JobSearchService(settings)
+    app.state.job_search_storage = JobSearchStorage(app.state.storage)
     app.state.templates = Jinja2Templates(directory=BASE_DIR / "templates")
     app.state.templates.env.filters["ui_text"] = ui_text
     app.state.pdf_generator = PDFGenerator(
@@ -146,7 +151,8 @@ async def lifespan(app: FastAPI):
         if private_dir == demo_dir or private_dir in demo_dir.parents or demo_dir in private_dir.parents:
             raise RuntimeError("Private and demo data directories must be separate and non-overlapping")
         for relative in ("auth.json", "auth.lock", "master_profile.json", "skills.json", "sessions.sqlite3",
-                         "ai_settings.json", "resource_usage.sqlite3", "generated", ".drafts", "reference_cvs", "tasks", "profile_photo", ".diagnostics"):
+                         "ai_settings.json", "resource_usage.sqlite3", "generated", ".drafts", "reference_cvs", "tasks",
+                         "profile_photo", ".diagnostics", "job-search.json", ".job-search.lock"):
             candidate, private_file = demo_dir / relative, private_dir / relative
             if not candidate.resolve().is_relative_to(demo_dir):
                 raise RuntimeError("Demo runtime files must remain inside the demo data directory")
@@ -163,6 +169,9 @@ async def lifespan(app: FastAPI):
             "processing_token": settings.demo_processing_token,
             "browser_processing_url": settings.demo_browser_processing_url,
             "browser_processing_token": settings.demo_browser_processing_token,
+            "bezrobocie_mcp_enabled": False,
+            "bezrobocie_mcp_token": type(settings.bezrobocie_mcp_token)(""),
+            "eldorado_mcp_enabled": False,
         })
         demo_settings._shared_account = True
         demo = create_app(demo_settings, shared_account=True)
@@ -263,7 +272,9 @@ async def request_context(request: Request, call_next):
                     # Queue admission/controls do not modify profile/artifacts.
                     # The export worker owns the mutation lock during CPU work;
                     # repeated admission and pause/reject must remain responsive.
-                    scheduling = path.startswith('/queue/') or path in {'/api/v1/benchmarks', '/api/v1/batches', '/api/v1/batches/upload'} or (
+                    scheduling = path.startswith('/queue/') or path in {'/api/v1/benchmarks', '/api/v1/batches', '/api/v1/batches/upload',
+                                                                         '/job-search/search', '/job-search/select',
+                                                                         '/job-search/providers/test', '/api/v1/job-search'} or (
                         generation and getattr(request.state, 'background_export', False))
                     if not public and path != '/logout' and not scheduling:
                         mutations = request.app.state.resource_budget.mutation_slots
@@ -390,6 +401,7 @@ def create_app(settings=None, shared_account=False):
     application.include_router(custom_cv_router)
     application.include_router(benchmark_router)
     application.include_router(batch_router)
+    application.include_router(job_search_router)
     if not shared_account:
         application.add_middleware(AccountRoutingMiddleware)
         application.add_middleware(ConfiguredSessionMiddleware, settings=settings)

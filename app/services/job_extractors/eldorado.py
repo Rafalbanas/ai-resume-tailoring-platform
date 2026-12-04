@@ -430,69 +430,15 @@ class EldoradoExtractor(BaseExtractor):
             logger.info("Could not extract job ID from Eldorado URL: %s", url)
             return None
 
-        from app.services.bounded_http import bounded_post
-        await guard.validate(self.mcp_endpoint)
+        from app.services.job_mcp import MCPClient
 
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "User-Agent": "CVTailor/1.0 (+eldorado-mcp-integration)",
-        }
-        client_timeout = httpx.Timeout(timeout, connect=min(timeout, 5.0))
-
-        async with httpx.AsyncClient(timeout=client_timeout, headers=headers, transport=transport, trust_env=False) as client:
-            init_payload = {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {},
-                    "clientInfo": {"name": "cv-tailor", "version": "1.0.0"},
-                },
-            }
-            init_resp = await bounded_post(client, self.mcp_endpoint, json=init_payload)
-            init_resp.raise_for_status()
-            session_id = init_resp.headers.get("mcp-session-id")
-            if not session_id:
-                logger.warning("No mcp-session-id received from Eldorado MCP")
-                return None
-
-            call_payload = {
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/call",
-                "params": {
-                    "name": "search_jobs",
-                    "arguments": {"phrase": f"#{job_id}"},
-                },
-            }
-            call_resp = await bounded_post(
-                client, self.mcp_endpoint,
-                json=call_payload,
-                headers={"mcp-session-id": session_id},
-            )
-            call_resp.raise_for_status()
-            data = call_resp.json()
-
-            jobs: list[dict[str, Any]] = []
-            structured = data.get("result", {}).get("structuredContent")
-            if isinstance(structured, dict) and isinstance(structured.get("jobs"), list):
-                jobs = structured["jobs"]
-            elif "result" in data and "content" in data["result"]:
-                content_list = data["result"]["content"]
-                if content_list and isinstance(content_list, list):
-                    text_val = content_list[0].get("text", "")
-                    if text_val:
-                        try:
-                            parsed_content = json.loads(text_val)
-                            if isinstance(parsed_content, dict) and isinstance(parsed_content.get("jobs"), list):
-                                jobs = parsed_content["jobs"]
-                        except json.JSONDecodeError:
-                            pass
-
-            for job in jobs:
-                if isinstance(job, dict) and extract_job_id(str(job.get("url", ""))) == job_id:
+        client = MCPClient(self.mcp_endpoint, timeout=timeout, transport=transport, guard=guard)
+        async with client.connect() as session:
+            data = await session.call(await session.tools(), "search_jobs", {"phrase": f"#{job_id}"})
+        jobs = data.get("jobs")
+        if isinstance(jobs, list):
+            for job in jobs[:50]:
+                if isinstance(job, dict) and isinstance(job.get("url"), str) and extract_job_id(job["url"]) == job_id:
                     return candidate_from_job_data(job)
 
         return None

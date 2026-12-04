@@ -87,6 +87,8 @@ background check; human review remains essential.
   ATS compatibility varies by recruitment system.
 - **An editable workflow:** browser editing, saved versions, comparison and History.
   [Custom CV / AI Editor](docs/custom-cv-editor.md) also works without a job offer.
+- **Job Search (opt-in):** search bezrobocie.co and CzyJestEldorado, screen results locally,
+  save searches and import an offer into New match. [Configure Job Providers](docs/job-search.md).
 - **Bounded automation:** a [batch API](docs/batch-api.md) handles explicitly supplied
   URLs; this is not a job crawler or an automatic application sender.
 
@@ -199,6 +201,9 @@ default-off and preserve the validation boundary; no quality uplift is claimed.
 ```mermaid
 flowchart LR
     UI[Browser: desktop / mobile] --> API[FastAPI + authentication / CSRF]
+    API --> SEARCH[Job Search · local screening]
+    SEARCH --> MCP[Read-only MCP · bezrobocie.co / CzyJestEldorado]
+    SEARCH -->|selected offer only| JOB
     API --> JOB[Job extraction + requirement validation]
     PROFILE[Profile + skills evidence] --> RET[Local BM25 fact retrieval]
     JOB --> RET
@@ -217,6 +222,14 @@ and [processing boundaries](docs/processing-security.md) describe the implementa
 CI checks contracts, security regressions, document layout and full/split Docker
 images. Results depend on the revision and environment; the CI badge is the live
 status, not a claim that every deployment is verified.
+
+### Enable Job Search
+
+Set `BEZROBOCIE_MCP_ENABLED=true` and/or `ELDORADO_MCP_ENABLED=true` in the
+app's environment, then open **Job Search → Job Providers settings**. The default
+bezrobocie.co endpoint is public and does not require credentials. Search does not send
+the candidate profile or CV to job boards and does not submit applications.
+See [setup, provider limits and screenshots](docs/job-search.md).
 
 ## Deployment
 

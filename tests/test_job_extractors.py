@@ -497,11 +497,19 @@ async def test_eldorado_remote_mcp_extraction():
                         "jsonrpc": "2.0",
                         "id": body.get("id"),
                         "result": {
-                            "protocolVersion": "2024-11-05",
+                            "protocolVersion": "2025-03-26",
                             "serverInfo": {"name": "czyjesteldorado", "version": "1.0.0"},
                         },
                     },
                 )
+            assert request.headers["Mcp-Session-Id"] == "mock-mcp-session-777"
+            if body.get("method") == "notifications/initialized":
+                return httpx.Response(202)
+            if body.get("method") == "tools/list":
+                return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"tools": [{
+                    "name": "search_jobs", "annotations": {"readOnlyHint": True},
+                    "inputSchema": {"properties": {"phrase": {"type": "string"}}},
+                }]}})
             if body.get("method") == "tools/call" and body.get("params", {}).get("name") == "search_jobs":
                 phrase = body.get("params", {}).get("arguments", {}).get("phrase")
                 if phrase == "#459530":
@@ -639,5 +647,4 @@ Fully remote work option.
     assert "Poland" in candidate.job_description
     assert "PORTAL TECHNOLOGY TAGS" in candidate.job_description
     assert "HLS" in candidate.job_description
-
 

@@ -11,3 +11,6 @@ data:
   DATA_DIR: /lab-data
   BASE_URL: http://localhost:18080
   APP_BUILD_SHA: kubernetes-lab
+  BEZROBOCIE_MCP_ENABLED: "false"
+  BEZROBOCIE_MCP_URL: https://bezrobocie.co/api/mcp/public
+  ELDORADO_MCP_ENABLED: "false"

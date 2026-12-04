@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block content %}
+{% set root = app_root_path|default('') %}
+{% macro token() %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endmacro %}
+{% macro options(pairs, selected) %}{% for key, label in pairs %}<option value="{{ key }}"{% if selected == key %} selected{% endif %}>{{ label }}</option>{% endfor %}{% endmacro %}
+{% macro offer_card(row, batch_id) %}
+{% set offer = row.offer %}
+<article class="card job-result">
+  <h3>{{ offer.title }}</h3>
+  <p>{{ offer.company or 'Employer not disclosed' }} · {{ offer.locations|join(', ') or 'Location unknown' }} · {{ offer.work_modes|join(', ') or 'Work mode unknown' }}</p>
+  {% if offer.seniority or offer.employment_types %}<p>{{ offer.seniority or 'Level unknown' }} · {{ offer.employment_types|join(', ') or 'Contract unknown' }}</p>{% endif %}
+  {% for salary in offer.salaries %}
+  <p>{{ salary.minimum if salary.minimum is not none else '?' }}–{{ salary.maximum if salary.maximum is not none else '?' }}
+    {{ salary.currency or 'currency unknown' }} / {{ salary.period or 'period unknown' }} · {{ salary.basis or 'tax basis unknown' }}{% if salary.contract %} · {{ salary.contract }}{% endif %}</p>
+  {% else %}<p class="muted">Salary not available</p>{% endfor %}
+  <p class="muted">{{ providers[offer.provider] }}{% if offer.published_at %} · Published {{ offer.published_at.date() }}{% else %} · Publication date unknown{% endif %}
+     {% if offer.is_expired %} · Expired{% elif offer.status == 'unknown' and not offer.expires_at %} · Expiry unknown{% endif %}{% if row.fresh %} · New{% endif %}{% if row.state %} · {{ row.state }}{% endif %}</p>
+  {% if offer.technologies %}<p>{{ offer.technologies|join(', ') }}</p>{% endif %}
+  {% if row.match is defined %}
+  <p>Screening: {{ (row.match.matched|join(', ') or 'no verified tags matched') if offer.technologies else 'no technology tags supplied' }}{% if row.match.relevant_experience %} · related role in your profile{% endif %}</p>
+  {% if row.match.unverified %}<p class="muted">Tags not verified in your Skills Bank: {{ row.match.unverified|join(', ') }}</p>{% endif %}
+  {% endif %}
+  {% if row.unknown %}<p class="muted">Could not check: {{ row.unknown|join(', ') }}</p>{% endif %}
+  {% if offer.sources|length > 1 %}
+  <details><summary>Sources ({{ offer.sources|length }})</summary><ul>
+  {% for source in offer.sources %}<li><a href="{{ source.url }}" rel="noreferrer">{{ providers.get(source.provider, source.provider) }}</a></li>{% endfor %}
+  </ul></details>
+  {% endif %}
+  <div class="job-actions">
+    <a class="button secondary" href="{{ offer.source_url }}" rel="noreferrer">View offer</a>
+    {% if not offer.is_expired %}
+    <form method="post" action="{{ root }}/job-search/select">{{ token() }}
+      <input type="hidden" name="offer_key" value="{{ row.key }}"><input type="hidden" name="batch_key" value="{{ batch_id }}">
+      <button class="primary" type="submit">Analyze &amp; Tailor CV</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ root }}/job-search/job/save" class="job-actions">{{ token() }}
+      <input type="hidden" name="offer_key" value="{{ row.key }}"><input type="hidden" name="batch_key" value="{{ batch_id }}">
+      <select aria-label="Status for this offer" name="status">{{ options([('interested','Interested'),('reviewed','Reviewed'),('rejected','Rejected'),('applied','Applied')], row.state) }}</select>
+      <button class="secondary" type="submit">Save status</button>
+    </form>
+    {% if not batch_id %}
+    <form method="post" action="{{ root }}/job-search/delete">{{ token() }}
+      <input type="hidden" name="kind" value="jobs"><input type="hidden" name="key" value="{{ row.key }}">
+      <button class="secondary" type="submit">Remove</button>
+    </form>
+    {% endif %}
+  </div>
+</article>
+{% endmacro %}
+<h1>Job Search</h1>
+<p>Search job boards, compare offers and import one into New match. Searching does not send your CV or profile to job boards.</p>
+<p><a href="{{ root }}/job-search/providers">Job Providers settings</a></p>
+{% if job_error %}<p role="alert">{{ job_error }}</p>{% endif %}
+{% if not enabled %}<p role="status">No job providers are enabled. Existing saved offers are still available.</p>{% endif %}
+<form class="card" method="post" action="{{ root }}/job-search/search">{{ token() }}
+  <div class="job-fields">
+    <label>Job title / keywords <input name="phrase" maxlength="160" value="{{ query.phrase }}"></label>
+    <label>City <input name="city" maxlength="80" value="{{ query.city }}"></label>
+    <label>Work mode <select name="work_mode"><option value="">Any</option>{{ options([('remote','Remote'),('hybrid','Hybrid'),('office','On-site')], query.work_mode) }}</select></label>
+    <label>Experience level <select name="seniority"><option value="">Any</option>{{ options([('intern','Intern'),('junior','Junior'),('mid','Mid'),('senior','Senior'),('c_level','Executive')], query.seniority) }}</select></label>
+    <label>Employment type <select name="contract"><option value="">Any</option>{{ options([('employment','UoP'),('b2b','B2B'),('mandate','Mandate'),('internship','Internship')], query.contract) }}</select></label>
+    <label>Technologies (comma separated) <input name="technologies" maxlength="800" value="{{ query.technologies|join(', ') }}"></label>
+    <label>Monthly salary threshold (PLN) <input name="salary_min" type="number" min="0" max="1000000" value="{{ query.salary_min if query.salary_min is not none else '' }}"></label>
+    <label>Posted in the last N days <input name="posted_days" type="number" min="1" max="365" value="{{ query.posted_days or '' }}"></label>
+    <label>Sort <select name="sort">{{ options([('match','Best match'),('newest','Newest'),('salary','Salary (nominal PLN/month)')], query.sort) }}</select></label>
+  </div>
+  <fieldset><legend>Sources</legend>{% for id, name in providers.items() %}
+  <label><input type="checkbox" name="providers" value="{{ id }}" {% if id not in enabled %}disabled{% elif not query.providers or id in query.providers %}checked{% endif %}> {{ name }}{% if id not in enabled %} (disabled){% endif %}</label>
+  {% endfor %}</fieldset>
+  <label><input type="checkbox" name="hide_rejected" value="true" {% if query.hide_rejected %}checked{% endif %}> Hide rejected</label>
+  <label><input type="checkbox" name="new_only" value="true" {% if query.new_only %}checked{% endif %}> Only new to me</label>
+  <div class="job-actions">
+    <button class="primary" type="submit" {% if not enabled %}disabled{% endif %}>Search jobs</button>
+    <label>Saved search name <input name="save_name" maxlength="80"></label>
+    <button class="secondary" type="submit" name="action" value="save">Save search</button>
+  </div>
+</form>
+{% if batch %}
+<section aria-labelledby="job-results-heading">
+  <h2 id="job-results-heading">Search results ({{ results|length }})</h2>
+  <p class="muted">Screening uses verified skills and related roles. It is not an ATS score or hiring prediction. Providers may exclude unknown values when filtering; local filters retain and label unknown values.</p>
+  {% for id, notice in batch.notices.items() %}<p role="status">{{ providers[id] }}: {{ notice }}</p>{% endfor %}
+  {% for row in results %}{{ offer_card(row, batch_key) }}{% else %}<p>No matching results on this page.</p>{% endfor %}
+  {% if batch.cursors %}<form method="post" action="{{ root }}/job-search/search">{{ token() }}
+    <input type="hidden" name="previous_id" value="{{ batch_key }}"><button class="secondary" type="submit">Load next page</button>
+  </form>{% endif %}
+</section>
+{% endif %}
+<section aria-labelledby="saved-search-heading">
+  <h2 id="saved-search-heading">Saved searches</h2>
+  {% for id, record in searches.items() %}
+  <div class="job-actions"><strong>{{ record.name }}</strong>
+    <form method="post" action="{{ root }}/job-search/search">{{ token() }}
+      <input type="hidden" name="saved_id" value="{{ id }}"><button class="secondary" type="submit">Run</button>
+    </form>
+    <form method="post" action="{{ root }}/job-search/delete">{{ token() }}
+      <input type="hidden" name="kind" value="searches"><input type="hidden" name="key" value="{{ id }}"><button class="secondary" type="submit">Delete</button>
+    </form>
+  </div>{% else %}<p>No saved searches.</p>{% endfor %}
+</section>
+<section aria-labelledby="saved-job-heading">
+  <h2 id="saved-job-heading">Saved offers</h2>
+  {% for row in saved %}{{ offer_card(row, '') }}{% else %}<p>No saved offers.</p>{% endfor %}
+</section>
+{% endblock %}

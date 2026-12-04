@@ -5,7 +5,7 @@ services:
       target: api
     container_name: cv-tailor
     restart: unless-stopped
-    env_file: .env
+    env_file: .env # Job Search flags and optional Bearer token are consumed only by this service.
     environment:
       APP_BUILD_SHA: ${APP_BUILD_SHA:-development}
       APP_BUILD_TIMESTAMP: ${APP_BUILD_TIMESTAMP:-unknown}

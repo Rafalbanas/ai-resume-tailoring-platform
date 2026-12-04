@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, PrivateAttr
+from pydantic import Field, PrivateAttr, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     job_fetch_max_bytes: int = 2_000_000
     job_fetch_max_redirects: int = 3
     job_fetch_playwright_enabled: bool = True
+    bezrobocie_mcp_enabled: bool = False
+    bezrobocie_mcp_url: str = "https://bezrobocie.co/api/mcp/public"
+    bezrobocie_mcp_token: SecretStr = SecretStr("")
+    eldorado_mcp_enabled: bool = False
 
     @property
     def csrf_cookie_name(self) -> str:

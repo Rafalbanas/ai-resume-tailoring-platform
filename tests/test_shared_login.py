@@ -48,6 +48,26 @@ def runtimes(app):
     return app.state.accounts['owner'], app.state.accounts['demo']
 
 
+def test_job_search_and_import_are_private_to_owner(shared_app):
+    with TestClient(shared_app) as client:
+        owner, demo = runtimes(shared_app)
+        assert sign_in(client, 'owner').status_code == 303
+        token = client.cookies.get('csrf_token')
+        saved = client.post('/job-search/search', data={
+            'csrf_token': token, 'action': 'save', 'save_name': 'Synthetic owner-only search',
+        })
+        assert saved.status_code == 200 and 'Synthetic owner-only search' in saved.text
+        service = owner.state.job_search
+        key = service._cache(service.imports, {'company': 'Synthetic owner-only employer'})
+        assert 'Synthetic owner-only employer' in client.get(f'/?from_offer={key}').text
+        assert sign_in(client, 'demo').status_code == 303
+        assert client.get('/job-search?account=owner', headers={'X-Account': 'owner'}).status_code == 403
+        assert client.get('/job-search/providers').status_code == 403
+        assert client.get(f'/?from_offer={key}').status_code == 404
+        assert not demo.state.job_search.providers
+        assert not demo.state.job_search_storage.path.exists()
+
+
 @pytest.mark.parametrize('account', ['owner', 'demo'])
 def test_same_url_selects_only_authenticated_accounts_data(shared_app, account, synthetic_download):
     with TestClient(shared_app) as client:
