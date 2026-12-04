@@ -17,6 +17,11 @@ from app.services.skills_bank import GENERATED_CV_SKILL_TARGET, SkillsBank
 
 
 class MockAIProvider(AIProvider):
+    async def extract_profile(self, payload):
+        from app.services.profile_import_extract import mock_extraction
+
+        return mock_extraction(payload)
+
     """Deterministic local provider for development and end-to-end smoke tests."""
 
     name = "mock"

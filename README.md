@@ -89,6 +89,8 @@ background check; human review remains essential.
   [Custom CV / AI Editor](docs/custom-cv-editor.md) also works without a job offer.
 - **Job Search (opt-in):** search bezrobocie.co and CzyJestEldorado, screen results locally,
   save searches and import an offer into New match. [Configure Job Providers](docs/job-search.md).
+- **Quick Start from your CV:** review extracted facts from PDF, DOCX, TXT or pasted
+  text before saving them to Master Profile and Skills Bank. [Profile import guide](docs/profile-import.md).
 - **Bounded automation:** a [batch API](docs/batch-api.md) handles explicitly supplied
   URLs; this is not a job crawler or an automatic application sender.
 

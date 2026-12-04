@@ -31,6 +31,8 @@ flowchart LR
 
 See [Job Search](job-search.md) for the MCP transport boundary, provider contracts and
 account-local saved searches. Only a selected offer reaches the existing analysis form.
+See [Profile import](profile-import.md) for the separate onboarding pipeline feeding
+the existing Master Profile, evidence catalog and Skills Bank after explicit confirmation.
 
 The provider boundary is `AIProvider` coordinated by `ResilientAIProvider`. Supported providers include:
 - `OllamaProvider`: direct local Ollama inference via `POST /api/chat`.

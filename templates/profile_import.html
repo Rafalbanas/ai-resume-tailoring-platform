@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Profile import · CVTailor{% endblock %}
+{% block content %}
+{% set url = app_root_path ~ '/profile/import' %}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endmacro %}
+<header class="page-head"><div>
+  <p class="eyebrow">MASTER PROFILE / QUICK START</p>
+  <h1>{{ {'start':'Build your profile', 'status':'Extracting your CV', 'review':'Review your profile',
+          'preview':'Confirm profile changes', 'ready':'Your profile is ready', 'manual':'Create a profile manually'}[mode] }}</h1>
+  <nav aria-label="Import steps">
+    {% for step, modes in [('1. Import', ['start']), ('2. Extract', ['status']), ('3. Review', ['review', 'preview']), ('4. Ready', ['ready'])] %}
+    <span {% if mode in modes %}aria-current="step"{% endif %}>{{ step }}</span>
+    {% endfor %}
+  </nav>
+</div></header>
+
+{% if mode == 'start' %}
+<p>Import an existing CV into Master Profile and Skills Bank. Nothing is saved to either until you confirm.</p>
+<form class="card job-form" action="{{ url }}" method="post" enctype="multipart/form-data">
+  {{ csrf() }}
+  <label for="cv-file">Choose or drop a PDF, DOCX or TXT file</label>
+  <input id="cv-file" type="file" name="cv_file" accept=".pdf,.docx,.txt">
+  <label for="pasted-cv">Or paste your CV</label>
+  <textarea id="pasted-cv" name="pasted_cv" rows="8" maxlength="48000"></textarea>
+  <label for="import-provider">Extraction provider</label>
+  <select id="import-provider" name="provider">
+    {% for provider in providers %}
+    <option value="{{ provider }}">{{ {'ollama':'Ollama — configured server', 'gemini':'Gemini — external API', 'mock':'Mock — offline, limited'}[provider] }}</option>
+    {% endfor %}
+  </select>
+  <p>The isolated document processor reads PDF/DOCX. Ollama runs on the configured server, which may be remote.
+     Gemini sends text to Google's API; Mock uses no network. No fallback is used.</p>
+  <p>Only minimized text is sent to the selected model, not the file or your saved profile.
+     Detected contact details are removed, but job history and identifiers in prose may remain.
+     The original is temporary and deleted after extraction; drafts and undo data expire after 24 hours.</p>
+  <label><input type="checkbox" name="external_consent"> I authorize processing on the selected Ollama or Gemini server (not needed for Mock).</label>
+  <div class="job-actions">
+    <button class="primary" type="submit">Extract my CV</button>
+    <a class="button secondary" href="{{ url }}/manual">Create manually</a>
+  </div>
+</form>
+{% elif mode == 'manual' %}
+<form class="card job-form" action="{{ url }}/manual" method="post">
+  {{ csrf() }}
+  <label>Name <input name="name" maxlength="150" required autocomplete="name"></label>
+  <label>Professional summary (optional) <textarea name="summary" maxlength="2000" rows="4"></textarea></label>
+  <button class="primary" type="submit">Create profile</button>
+  <a class="button secondary" href="{{ url }}">Import CV instead</a>
+</form>
+{% elif mode == 'status' %}
+<section class="card" role="status" {% if task.status.value in ['queued','running'] %}data-profile-import-task="{{ task.task_id }}"{% endif %}>
+  <p data-import-stage>{{ task.stage }} · {{ task.status.value }}</p>
+  {% if task.error %}<p role="alert">{{ task.error }}</p>{% endif %}
+  <a class="button secondary" href="{{ url }}/{{ identifier }}">Check status</a>
+</section>
+{% elif mode == 'review' %}
+<p>Items in clear sections are selected for bulk review. Check the quotes and unselect anything you do not want.
+   Items needing review start unchecked. A listed skill is not evidence of its level; select a level or leave it out.</p>
+{% if draft.rejected %}<p role="status">{{ draft.rejected }} proposals did not pass source validation.</p>{% endif %}
+<form class="job-form" action="{{ url }}/{{ identifier }}/preview" method="post">
+  {{ csrf() }}
+  {% for title, sections in [
+      ('Personal information and summary', ['personal','summary']), ('Professional experience', ['experience']),
+      ('Education', ['education']), ('Projects', ['project']), ('Skills & evidence', ['skill']),
+      ('Certifications & languages', ['certification','language']), ('Interests', ['interest'])] %}
+  <details class="card" {% if loop.first %}open{% endif %}>
+    <summary>{{ title }}</summary>
+    {% for item in draft.items if item.section in sections %}
+    <div class="card import-item">
+      <label><input type="checkbox" name="selected" value="{{ item.id }}" {% if not item.requires_review %}checked{% endif %}>
+        <strong>{{ item.field|capitalize }}:</strong> {{ item.value }}
+        {% if item.requires_review %}<small> · Needs review</small>{% endif %}
+      </label>
+      <p class="muted">Line {{ item.evidence.line }}: <q>{{ item.evidence.quote }}</q></p>
+      <details>
+        <summary>Correct this value</summary>
+        <label>Confirmed correction
+          <input name="edit_{{ item.id }}" maxlength="500" placeholder="Leave blank to keep extracted value">
+        </label>
+      </details>
+      {% if item.section in ['skill','language'] %}
+      <label>Confirmed level
+        <select name="level_{{ item.id }}">
+          <option value="">Not specified</option>
+          <option value="basic">Basic</option><option value="intermediate">Intermediate</option>
+          <option value="advanced">Advanced</option><option value="hands_on">Hands-on</option>
+          <option value="learning">Learning only — not eligible for a CV</option>
+        </select>
+      </label>
+      {% endif %}
+    </div>
+    {% else %}<p>No source-backed items found in this section.</p>{% endfor %}
+  </details>
+  {% endfor %}
+  <button class="primary" type="submit">Preview selected changes</button>
+</form>
+{% elif mode in ['preview','ready'] %}
+<section class="card">
+  <h2>{{ 'Profile totals if confirmed' if mode == 'preview' else 'Saved profile totals' }}</h2>
+  <dl>{% for label, count in counts.items() %}<dt>{{ label }}</dt><dd>{{ count }}</dd>{% endfor %}</dl>
+  {% if skipped %}<h3>Not included</h3><ul>{% for message in skipped %}<li>{{ message }}</li>{% endfor %}</ul>{% endif %}
+  {% if edits %}<h3>Your corrections (not quoted from the CV)</h3><ul>
+    {% for field, before, after in edits %}<li>{{ field }}: {{ before }} → {{ after }}</li>{% endfor %}
+  </ul>{% endif %}
+</section>
+{% if mode == 'preview' %}
+<form class="job-form" action="{{ url }}/{{ identifier }}/confirm" method="post">
+  {{ csrf() }}
+  <input type="hidden" name="review_token" value="{{ review_token }}">
+  {% for conflict in conflicts %}
+  <fieldset class="card">
+    <legend>{{ conflict.field|capitalize }} conflict</legend>
+    <p>Current: <strong>{{ conflict.current }}</strong></p><p>Imported: <strong>{{ conflict.imported }}</strong></p>
+    <label><input name="resolve_{{ conflict.id }}" type="radio" value="keep" required> Keep current</label>
+    <label><input name="resolve_{{ conflict.id }}" type="radio" value="use" required> Use imported</label>
+  </fieldset>
+  {% endfor %}
+  <p>Confirmation means these facts are your own verified declarations, not independent verification.</p>
+  <div class="job-actions">
+    <button class="primary" type="submit">Confirm and save profile</button>
+    <a class="button secondary" href="{{ url }}/{{ identifier }}">Back to review</a>
+  </div>
+</form>
+{% else %}
+<div class="job-actions">
+  <a class="button primary" href="{{ app_root_path }}/job-search">Find matching jobs</a>
+  <a class="button secondary" href="{{ app_root_path }}/">Analyze a job offer</a>
+  <a class="button secondary" href="{{ app_root_path }}/profile">Open Master Profile</a>
+</div>
+<form action="{{ url }}/{{ identifier }}/undo" method="post">
+  {{ csrf() }}<button class="secondary" type="submit">Undo import</button>
+</form>
+{% endif %}
+{% endif %}
+{% if mode in ['review','status'] %}
+<form action="{{ url }}/{{ identifier }}/delete" method="post">
+  {{ csrf() }}<button class="secondary" type="submit">Discard import</button>
+</form>
+{% endif %}
+{% endblock %}

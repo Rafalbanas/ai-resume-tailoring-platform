@@ -108,6 +108,12 @@ def to_gemini_schema(schema: dict) -> dict:
 
 
 class GeminiProvider(AIProvider):
+    async def extract_profile(self, payload):
+        from app.models.profile_import import ProfileExtraction
+        from app.services.profile_import_extract import PROMPT
+
+        return await self._chat(ProfileExtraction, PROMPT, payload)
+
     name = "gemini"
 
     async def edit_cv(self, payload: dict):

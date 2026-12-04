@@ -235,11 +235,23 @@ class ReferenceCVLibrary:
                 result.append(text)
             return '\n'.join(result)
         from docx import Document
+        from docx.table import Table
 
+        with zipfile.ZipFile(path) as archive:
+            parts = archive.infolist()
+            names = set(archive.namelist())
+            if ('word/document.xml' not in names or '[Content_Types].xml' not in names
+                    or len(parts) > 400 or sum(part.file_size for part in parts) > 25_000_000
+                    or any(name.casefold().endswith('vbaproject.bin') for name in names)):
+                raise ReferenceCVError('Unsupported or overly large DOCX package.')
         document = Document(path)
-        paragraphs = [paragraph.text for paragraph in document.paragraphs]
-        cells = [cell.text for table in document.tables for row in table.rows for cell in row.cells]
-        result = "\n".join(paragraphs + cells)
+        excerpts = []
+        for block in document.iter_inner_content():
+            if isinstance(block, Table):
+                excerpts.extend(cell.text for row in block.rows for cell in row.cells)
+            else:
+                excerpts.append(block.text)
+        result = "\n".join(excerpts)
         if len(result) > 250_000:
             raise ReferenceCVError('Reference text exceeds the processing limit.')
         return result

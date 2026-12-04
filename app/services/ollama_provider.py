@@ -56,6 +56,12 @@ def truth_rules(payload: dict) -> str:
 
 
 class OllamaProvider(AIProvider):
+    async def extract_profile(self, payload):
+        from app.models.profile_import import ProfileExtraction
+        from app.services.profile_import_extract import PROMPT
+
+        return await self._chat(ProfileExtraction, PROMPT, payload)
+
     name = "ollama"
 
     async def edit_cv(self, payload: dict):

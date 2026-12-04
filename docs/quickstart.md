@@ -177,6 +177,14 @@ locally. Logs and configuration output may contain sensitive context: redact
 before sharing. `/health` is a cheap liveness check, not a complete readiness or
 real-model/export check.
 
+## Start with your own CV
+
+With an owner login and a private data directory containing neither
+`master_profile.json` nor `skills.json`, sign in to open Quick Start. You can also
+import from an existing account via **Profile → Import CV into Master Profile**.
+Choose an input and provider, review the source quotes, and confirm the changes.
+Do not delete an existing profile to launch the wizard. See the [complete guide](profile-import.md).
+
 ## Stop and retain your data
 
 ```bash

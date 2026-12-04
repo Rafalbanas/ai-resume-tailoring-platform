@@ -48,6 +48,23 @@ def runtimes(app):
     return app.state.accounts['owner'], app.state.accounts['demo']
 
 
+def test_profile_import_draft_is_inaccessible_to_demo(shared_app):
+    with TestClient(shared_app) as client:
+        owner, demo = runtimes(shared_app)
+        assert sign_in(client, 'owner').status_code == 303
+        response = client.post('/profile/import', data={'provider': 'mock', 'pasted_cv': 'Synthetic owner CV',
+                               'csrf_token': client.cookies.get('csrf_token')}, follow_redirects=False)
+        assert response.status_code == 303
+        url = response.headers['location']
+        assert sign_in(client, 'demo').status_code == 303
+        token = {'csrf_token': client.cookies.get('csrf_token')}
+        assert client.get(url + '?account=owner', headers={'X-Account': 'owner'}).status_code == 403
+        for action in ('confirm', 'delete', 'undo'):
+            assert client.post(url + '/' + action, data=token).status_code == 403
+        assert not hasattr(demo.state, 'profile_imports')
+        assert owner.state.profile_imports.folder(url.rsplit('/', 1)[-1]).exists()
+
+
 def test_job_search_and_import_are_private_to_owner(shared_app):
     with TestClient(shared_app) as client:
         owner, demo = runtimes(shared_app)

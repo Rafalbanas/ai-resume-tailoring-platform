@@ -19,6 +19,11 @@ socket restrictions, resource/time limits and bounded JSON input/output. Local C
 subprocess mode shares the host filesystem; configure the isolated services for
 untrusted input. See [processing budgets and deployment migration](docs/processing-security.md).
 
+Profile onboarding uses the same worker boundary and private account queue.
+See [profile import privacy, retention and recovery](docs/profile-import.md#privacy-limits-and-recovery)
+for contact minimization, explicit provider selection, temporary documents and undo.
+Contact minimization is not anonymization or a compliance claim.
+
 Model semantic approval is not proof that a natural summary is accurate. Web exports
 require user confirmation for non-source summaries, bound to the summary and profile.
 Controlled false-verdict tests and the live deployment inspection scope are documented

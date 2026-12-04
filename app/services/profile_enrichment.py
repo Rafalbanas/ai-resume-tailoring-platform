@@ -1,6 +1,5 @@
 """Explicit, additive profile updates with validated evidence and rollback backups."""
 import json
-import os
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -9,6 +8,7 @@ from uuid import uuid4
 
 from app.models.candidate import CandidateProfile
 from app.models.skills import SkillsDocument, VerifiedSkill
+from app.services.profile_pair import commit_pair, locked_pair
 from app.services.skills_bank import SkillsBank
 
 
@@ -56,6 +56,11 @@ def prepare_enrichment(profile: CandidateProfile, document: SkillsDocument, plan
 
 
 def apply_enrichment(data_dir: Path, plan: dict, *, dry_run=False) -> Path | None:
+    with locked_pair(data_dir):
+        return _apply_enrichment(data_dir, plan, dry_run=dry_run)
+
+
+def _apply_enrichment(data_dir: Path, plan: dict, *, dry_run=False) -> Path | None:
     paths = [data_dir / 'master_profile.json', data_dir / 'skills.json']
     originals = [p.read_bytes() for p in paths]
     profile, bank = prepare_enrichment(CandidateProfile.model_validate_json(originals[0]),
@@ -75,15 +80,5 @@ def apply_enrichment(data_dir: Path, plan: dict, *, dry_run=False) -> Path | Non
         backup.mkdir(parents=True, mode=0o700)
         for p in paths:
             shutil.copy2(p, backup / p.name)
-        try:
-            for target, source in zip(paths, staged, strict=True):
-                stat = target.stat()
-                os.chmod(source, stat.st_mode & 0o777)
-                if os.geteuid() == 0:
-                    os.chown(source, stat.st_uid, stat.st_gid)
-                os.replace(source, target)
-        except Exception:
-            for p in paths:
-                shutil.copy2(backup / p.name, p)
-            raise
+        commit_pair(data_dir, originals, [p.read_bytes() for p in staged])
     return backup

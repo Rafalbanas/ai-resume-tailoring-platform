@@ -1,6 +1,4 @@
-import os
 import re
-import tempfile
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,12 +39,13 @@ def _normal(value: str) -> str:
 class SkillsBank:
     """Private, deterministic trust boundary for CV skills and their evidence."""
 
-    def __init__(self, path: Path, profile: CandidateProfile, profile_mode: str = "production"):
+    def __init__(self, path: Path, profile: CandidateProfile, profile_mode: str = "production", *, document=None):
         self.path = path
         self.profile = profile
         self.catalog = FactCatalog(profile)
         self.profile_mode = profile_mode
-        self.document = self._load()
+        self.document = self._load() if document is None else document
+        self._disk_version = path.read_bytes() if path.is_file() else None
         self._validate_evidence()
         self.status = SkillsStatus(
             source=str(path),
@@ -386,18 +385,16 @@ class SkillsBank:
         ]
 
     def save(self) -> None:
+        from app.services.profile_pair import atomic_write, locked_pair
+
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temp_name = tempfile.mkstemp(prefix=".skills-", suffix=".json", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(self.document.model_dump_json(indent=2))
-                handle.write("\n")
-            os.chmod(temp_name, 0o600)
-            os.replace(temp_name, self.path)
-        finally:
-            if os.path.exists(temp_name):
-                os.unlink(temp_name)
-        self.__init__(self.path, self.profile, self.profile_mode)
+        with locked_pair(self.path.parent):
+            previous = self.path.read_bytes() if self.path.is_file() else None
+            if previous != self._disk_version:
+                self.__init__(self.path, self.profile, self.profile_mode)
+                raise ValueError('Skills Bank changed during editing. Reload before saving.')
+            atomic_write(self.path, (self.document.model_dump_json(indent=2) + '\n').encode())
+            self.__init__(self.path, self.profile, self.profile_mode)
 
     def add(self, skill: VerifiedSkill) -> None:
         self.document = SkillsDocument(skills=[*self.skills, skill])

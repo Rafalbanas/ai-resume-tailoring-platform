@@ -211,6 +211,8 @@ async def clean_job_text(request: Request, payload: JobTextRequest):
 async def index(request: Request, from_task: str | None = None, from_draft: str | None = None,
                 from_cv: str | None = None, from_offer: str | None = None):
     guard(request)
+    if not request.app.state.profile_status.valid and not any((from_task, from_draft, from_cv, from_offer)):
+        return RedirectResponse("/profile/import", status_code=303)
     default_provider = getattr(request.app.state.settings, "active_llm_provider", "ollama")
     form_data = {
         "company": "",
@@ -1236,6 +1238,7 @@ async def candidate_profile(request: Request):
             has_photo=request.app.state.profile_photo.exists(),
             interests=request.app.state.profile.interests,
             personal=request.app.state.profile.personal,
+            profile_import_enabled=hasattr(request.app.state, 'profile_imports'),
         ),
     )
 
@@ -1263,7 +1266,21 @@ async def save_profile_contact(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="Enter one valid alternative email address, or leave it empty.") from exc
     updated_profile = profile.model_copy(update={"personal": profile.personal.model_copy(update=changes)})
-    save_master_profile(updated_profile, request.app.state.settings)
+    if not request.app.state.profile_status.valid:
+        from app.models.skills import SkillsDocument
+        from app.services.profile_loader import load_profile_for_runtime
+        from app.services.profile_pair import commit_pair, locked_pair, read_pair
+
+        directory = request.app.state.settings.data_dir
+        with locked_pair(directory):
+            before = read_pair(directory)
+            if any(value is not None for value in before):
+                raise HTTPException(409, 'The profile was created in another request.')
+            commit_pair(directory, before, [updated_profile.model_dump_json().encode(),
+                                            SkillsDocument(skills=[]).model_dump_json().encode()])
+            request.app.state.profile_status = load_profile_for_runtime(request.app.state.settings)[1]
+    else:
+        save_master_profile(updated_profile, request.app.state.settings)
     request.app.state.profile = updated_profile
     request.app.state.skills_bank.profile = updated_profile
     request.app.state.skills_bank.catalog = FactCatalog(updated_profile)

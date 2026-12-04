@@ -45,13 +45,21 @@ def test_enrichment_restores_both_files_if_second_replace_fails(tmp_path, profil
     import os
     real_replace = os.replace
 
+    failures = 0
+
     def fail_skills(source, target):
-        if Path(target).name == 'skills.json':
+        nonlocal failures
+        if Path(target).name == 'skills.json' and failures == 0:
+            failures += 1
             raise OSError('simulated write failure')
         real_replace(source, target)
 
-    with patch('app.services.profile_enrichment.os.replace', side_effect=fail_skills), pytest.raises(OSError):
-        apply_enrichment(data, {'skills': {'languages': ['Polish Native']}})
+    with patch('app.services.profile_pair.os.replace', side_effect=fail_skills), pytest.raises(OSError):
+        apply_enrichment(data, {
+            'skills': {'languages': ['Polish Native']},
+            'bank_skills': [VerifiedSkill(id='skill_test', name='Test skill', category='Fixture',
+                                         level='learning').model_dump()],
+        })
     assert all(p.read_bytes() == text for p, text in originals.items())
 
 

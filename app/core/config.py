@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     llm_provider: str = Field(default="", pattern="^(|mock|n8n|ollama|gemini|auto)$")
     llm_fallback_provider: str = Field(default="gemini", pattern="^(|mock|ollama|gemini|none)$")
     profile_mode: str = Field(default="production", pattern="^(production|sample)$")
+    profile_onboarding_enabled: bool = True
     request_timeout_seconds: float = 60.0
     ollama_base_url: str = "http://127.0.0.1:11434"
     hybrid_retrieval_enabled: bool = False
