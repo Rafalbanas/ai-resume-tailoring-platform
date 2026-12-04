@@ -1,0 +1,22 @@
+Name: John Doe
+Address: 123 Maple Street, Springfield
+Email: john.doe@example.com
+Experience:
+- Software Engineer at TechCorp (2020-Present)
+  Responsibilities: Developing web applications, managing Windows Server instances, and collaborating with teams.
+- Junior Developer at StartupInc (2018)
+  Responsibilities: Bug fixing, documentation.
+Education:
+- Bachelor of Science in Computer Science, University of Technology (2018)
+Private Project:
+- Personal Blog: A hobby project for sharing travel experiences.
+Certificate:
+- AWS Certified Solutions Architect
+Languages:
+- English (Native)
+- Spanish (Intermediate)
+Skills:
+- JavaScript
+- Python
+- Kubernetes (General knowledge)
+- React

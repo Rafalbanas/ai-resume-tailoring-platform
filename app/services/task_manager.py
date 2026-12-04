@@ -43,6 +43,7 @@ class TaskKind(str, Enum):
     BENCHMARK = "benchmark"
     EXPORT = "export"
     BATCH = "batch"
+    PROFILE_IMPORT = "profile_import"
 
 
 class TaskRecord(BaseModel):
@@ -406,7 +407,16 @@ class TaskManager:
             logger.info("Background task worker stopped")
 
     async def _worker_loop(self, app_state: Any) -> None:
+        import_cleanup_at = time.monotonic() + 300
         while not self._stop_event.is_set():
+            if time.monotonic() >= import_cleanup_at:
+                import_cleanup_at = time.monotonic() + 300
+                imports = getattr(app_state, 'profile_imports', None)
+                if imports:
+                    try:
+                        imports.cleanup()
+                    except OSError:
+                        logger.warning('Could not clean expired profile imports')
             try:
                 while self._paused:
                     await asyncio.sleep(.25)
@@ -539,6 +549,9 @@ class TaskManager:
         elif task.kind == TaskKind.BATCH:
             from app.services.batch import run_batch
             await run_batch(self, task, app_state)
+        elif task.kind == TaskKind.PROFILE_IMPORT:
+            from app.services.profile_import import run_import
+            await run_import(self, task, app_state)
         else:
             raise ValueError(f"Unknown task kind {task.kind}")
 

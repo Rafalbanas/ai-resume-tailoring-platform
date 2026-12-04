@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Candidate profile · CV Tailor{% endblock %}
 {% block content %}
+{% if profile_import_enabled %}
+<p><a class="button secondary" href="{{ app_root_path|default('') }}/profile/import">Import CV into Master Profile</a></p>
+{% endif %}
 <div class="page-head"><div><p class="eyebrow">CANDIDATE / PROFILE</p><h1>Contact details</h1><p>Used for new CVs in every template and export. Saved PDF and DOCX files are kept unchanged.</p></div></div>
 <section class="job-form">
   <form action="{{ app_root_path|default('') }}/profile/contact" method="post">

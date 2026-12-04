@@ -25,6 +25,7 @@ from app.routes.batches import router as batch_router
 from app.routes.benchmarks import router as benchmark_router
 from app.routes.custom_cvs import router as custom_cv_router
 from app.routes.job_search import router as job_search_router
+from app.routes.profile_import import router as profile_import_router
 from app.routes.web import router
 from app.services.auth_store import AuthStore
 from app.services.diagnostics import DiagnosticLogStore
@@ -39,7 +40,8 @@ from app.services.n8n_provider import N8NGeminiProvider
 from app.services.ollama_provider import OllamaProvider
 from app.services.pdf_generator import PDFGenerator
 from app.services.processing import BROWSER_ENDPOINT, ENDPOINT, process
-from app.services.profile_loader import load_master_profile
+from app.services.profile_loader import load_profile_for_runtime
+from app.services.profile_pair import locked_pair
 from app.services.profile_photo import ProfilePhotoStore
 from app.services.reference_cvs import ReferenceCVLibrary
 from app.services.resilient_provider import ResilientAIProvider
@@ -67,14 +69,24 @@ async def instance_lifespan(app: FastAPI):
         finally:
             ENDPOINT.reset(processing_token)
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    profile, profile_status = load_master_profile(settings)
+    from app.models.skills import SkillsDocument
+
+    with locked_pair(settings.data_dir):
+        profile, profile_status = load_profile_for_runtime(settings)
+        bank = SkillsBank(settings.skills_path, profile, settings.profile_mode,
+                          document=SkillsDocument(skills=[]) if not profile_status.valid else None)
     auth_store = AuthStore(settings.auth_file_path, settings.app_username, settings.app_password)
     auth_store.initialize()
     app.state.settings = settings
+    if settings.profile_onboarding_enabled and not settings.demo_mode:
+        from app.services.profile_import import ImportStore
+
+        app.state.profile_imports = ImportStore(settings.data_dir)
+        app.state.profile_imports.cleanup()
     app.state.resource_budget = ResourceBudget(settings.data_dir, daily_calls=settings.ai_daily_call_limit, disk_bytes=settings.storage_quota_bytes)
     app.state.profile = profile
     app.state.profile_status = profile_status
-    app.state.skills_bank = SkillsBank(settings.skills_path, profile, settings.profile_mode)
+    app.state.skills_bank = bank
     app.state.skills_status = app.state.skills_bank.status
     app.state.auth_store = auth_store
     app.state.sessions = SessionStore(settings.data_dir / "sessions.sqlite3", settings.session_ttl_seconds)
@@ -130,6 +142,8 @@ async def instance_lifespan(app: FastAPI):
     app.state.deployment_data_dir = settings.data_dir
     task_manager = TaskManager(settings.data_dir, budget_seconds=settings.llm_operation_budget_seconds, max_pending=settings.max_pending_tasks, auto_delete_history=settings.auto_delete_history)
     await task_manager.recover_on_startup()
+    if hasattr(app.state, 'profile_imports'):
+        app.state.profile_imports.remove_interrupted_inputs()
     task_manager.start_worker(app.state)
     app.state.task_manager = task_manager
     try:
@@ -152,7 +166,8 @@ async def lifespan(app: FastAPI):
             raise RuntimeError("Private and demo data directories must be separate and non-overlapping")
         for relative in ("auth.json", "auth.lock", "master_profile.json", "skills.json", "sessions.sqlite3",
                          "ai_settings.json", "resource_usage.sqlite3", "generated", ".drafts", "reference_cvs", "tasks",
-                         "profile_photo", ".diagnostics", "job-search.json", ".job-search.lock"):
+                         "profile_photo", ".diagnostics", "job-search.json", ".job-search.lock",
+                         ".profile-imports", ".profile-pair.pending", ".profile-pair.lock"):
             candidate, private_file = demo_dir / relative, private_dir / relative
             if not candidate.resolve().is_relative_to(demo_dir):
                 raise RuntimeError("Demo runtime files must remain inside the demo data directory")
@@ -204,7 +219,8 @@ async def validate_mutation_body(request, settings):
             raise HTTPException(403, 'Invalid CSRF token')
     if not submitted and "form" in request.headers.get("content-type", ""):
         await request.body()
-        async with request.form(max_files=20, max_fields=200, max_part_size=262144) as form:
+        max_fields = 800 if request.url.path.startswith(request.scope.get('root_path', '') + '/profile/import/') else 200
+        async with request.form(max_files=20, max_fields=max_fields, max_part_size=262144) as form:
             submitted = str(form.get('csrf_token', ''))
             request.state.background_export = form.get('background_export') == 'true'
     validate_csrf(submitted, request.cookies.get(settings.csrf_cookie_name, ""), settings.csrf_secret)
@@ -402,6 +418,7 @@ def create_app(settings=None, shared_account=False):
     application.include_router(benchmark_router)
     application.include_router(batch_router)
     application.include_router(job_search_router)
+    application.include_router(profile_import_router)
     if not shared_account:
         application.add_middleware(AccountRoutingMiddleware)
         application.add_middleware(ConfiguredSessionMiddleware, settings=settings)

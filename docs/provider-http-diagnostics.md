@@ -13,3 +13,9 @@ Raw response bodies, prompts, CV facts, authorization headers and credentials ar
 Validation uses synthetic responses and `httpx.MockTransport`, covering error categories, non-HTTP failures, request sizes/IDs, confidentiality, fallback and dual-failure persistence, task linkage, and legacy/new diagnostic rendering. The earlier matching/history changes were published first in PR #63; diagnostics are an additional commit in that PR.
 
 Local verification on the PR branch: 153 focused tests passed, including 21 new HTTP-diagnostic cases. The previous matching/history commit passed 224 focused tests on current main. Ruff, diff whitespace checks, README synchronization and `pip check` passed. The local environment version check still reports pre-existing drift for FastAPI, pydantic-settings, Playwright and Ruff; the PR's full CI results must be checked separately.
+
+## Profile import
+
+The [profile import flow](profile-import.md) reuses the structured Ollama and
+Gemini clients and task token metrics. Each import uses only the explicitly
+selected provider. The deterministic Mock needs no API key or external calls.

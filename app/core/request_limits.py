@@ -13,7 +13,7 @@ class RequestSizeMiddleware:
         if scope['type'] != 'http':
             return await self.app(scope, receive, send)
         path = scope['path']
-        upload = path.endswith('/photo') or path.endswith('/references/upload')
+        upload = path.endswith(('/photo', '/references/upload', '/profile/import'))
         limit = 12 * 1024 * 1024 if upload else 512 * 1024
         headers = dict(scope['headers'])
         try:

@@ -66,6 +66,12 @@ For file-based automation, the [batch API](docs/batch-api.md) accepts a TXT URL 
 
 ---
 
+## Master Profile import
+
+Use **Profile → Import CV into Master Profile** to start a new draft or enrich an
+existing profile. Review the [provider, evidence and retention rules](docs/profile-import.md)
+before using your own document. To edit a standalone CV instead, use the Custom CV Editor.
+
 ## Job Search and providers
 
 The private workspace includes a [Job Search module](docs/job-search.md) for the read-only

@@ -1,0 +1,22 @@
+Imię: Jan Kowalski
+Adres: ul. Kwiatowa 1, Warszawa
+Email: jan.kowalski@example.com
+Doświadczenie:
+- Inżynier Oprogramowania w TechCorp (2020-Obecnie)
+  Obowiązki: Tworzenie aplikacji webowych, zarządzanie serwerami Windows Server, współpraca z zespołami.
+- Junior Developer w StartupInc (2018)
+  Obowiązki: Naprawa błędów, dokumentacja.
+Edukacja:
+- Licencjat z Informatyki, Politechnika Warszawska (2018)
+Prywatny Projekt:
+- Blog Osobisty: Projekt hobbystyczny do dzielenia się doświadczeniami z podróży.
+Certyfikat:
+- AWS Certified Solutions Architect
+Języki:
+- Polski (Ojczysty)
+- Angielski (Zaawansowany)
+Umiejętności:
+- JavaScript
+- Python
+- Kubernetes (Ogólna wiedza)
+- React

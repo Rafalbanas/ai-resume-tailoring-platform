@@ -5,7 +5,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from app.core.config import Settings
-from app.models.candidate import CandidateProfile
+from app.models.candidate import CandidateProfile, Personal
 
 
 class ProfileConfigurationError(RuntimeError):
@@ -65,7 +65,7 @@ def load_master_profile(settings: Settings) -> tuple[CandidateProfile, ProfileSt
             problems.append("education is missing")
         if not any(profile.skills.values()):
             problems.append("skills are missing")
-        if problems:
+        if problems and (is_example or not settings.profile_onboarding_enabled or settings.demo_mode):
             raise ProfileConfigurationError(
                 f"Production master profile at {source} is not usable: {', '.join(problems)}. "
                 "The application will not fall back to data/master_profile.example.json."
@@ -73,20 +73,18 @@ def load_master_profile(settings: Settings) -> tuple[CandidateProfile, ProfileSt
     return profile, ProfileStatus(source=source, profile_kind=kind, valid=True)
 
 
+def load_profile_for_runtime(settings):
+    if settings.profile_onboarding_enabled and not settings.demo_mode and not settings.master_profile_path.exists():
+        if settings.skills_path.exists():
+            raise ProfileConfigurationError("Master profile is missing but a Skills Bank already exists.")
+        return CandidateProfile(personal=Personal()), ProfileStatus(str(settings.master_profile_path), 'unconfigured', False)
+    return load_master_profile(settings)
+
+
 def save_master_profile(profile: CandidateProfile, settings: Settings) -> None:
-    import os
-    import tempfile
+    from app.services.profile_pair import atomic_write, locked_pair
 
     path = settings.master_profile_path
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix=".profile-", suffix=".json", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(profile.model_dump_json(indent=2))
-            handle.write("\n")
-        os.chmod(temp_name, 0o600)
-        os.replace(temp_name, path)
-    finally:
-        if os.path.exists(temp_name):
-            os.unlink(temp_name)
-
+    with locked_pair(path.parent):
+        atomic_write(path, (profile.model_dump_json(indent=2) + '\n').encode())

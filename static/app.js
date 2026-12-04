@@ -4,6 +4,28 @@ window.cvAppUrl = function(path) {
   return root && path.startsWith('/') && !path.startsWith('//') && path !== root && !path.startsWith(root + '/') ? root + path : path;
 };
 
+document.addEventListener("DOMContentLoaded", () => {
+  const status = document.querySelector("[data-profile-import-task]");
+  if (!status || !/^[a-f0-9]{32}$/.test(status.dataset.profileImportTask)) return;
+  const endpoint = window.cvAppUrl(`/tasks/${status.dataset.profileImportTask}`);
+  const update = async () => {
+    try {
+      const response = await fetch(endpoint, {cache: "no-store"});
+      if (!response.ok) return;
+      const task = await response.json();
+      if (!["queued", "running"].includes(task.status)) {
+        window.location.reload();
+        return;
+      }
+      status.querySelector("[data-import-stage]").textContent = `${task.stage} · ${task.status}`;
+      setTimeout(update, 1500);
+    } catch {
+      // The manual Check status link remains usable after a network error.
+    }
+  };
+  setTimeout(update, 1000);
+});
+
 document.addEventListener("submit", (event) => {
   const message = event.target.dataset.confirm;
   if (message && !window.confirm(message)) event.preventDefault();
