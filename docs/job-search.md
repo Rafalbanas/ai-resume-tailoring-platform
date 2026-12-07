@@ -6,6 +6,19 @@ the normal **New match** form. Review the imported details and click **Analyze j
 Existing model selection, evidence checks, summary review, Truth Lock and exports
 continue to apply. Marking a job **Applied** is a local note, not an application.
 
+Select more than one **Experience level** (for example, **Junior** and **Mid**).
+The filters for the next search are shown as removable chips. Use the date
+shortcuts or enter a custom number of days, then click **Search jobs** to apply
+the changes. **Reset to defaults** starts a fresh search form.
+
+To prepare CVs for several offers, tick up to 10 results and click **Generate
+selected CVs** beneath the list. Load additional results before ticking offers:
+paging or running another search clears the selection. The queue uses automatic model
+selection without fallback and the ATS Classic template. Once finished, the
+batch page shows PDF/DOCX links, analyses to review, and any offers that could
+not be imported. A missing description or required confirmation does not
+produce an automatic export. This does not submit job applications.
+
 [Desktop screenshot](images/job-search-desktop.webp) · [Mobile screenshot](images/job-search-mobile.webp)
 (synthetic listings and profile).
 
@@ -101,6 +114,11 @@ metadata only and asks for the full description, not portal tags.
   session and `X-CSRF-Token`, and returns results and provider notices. If `has_next`
   is true, call again with the same JSON and `?previous_id=<batch_id>` to continue.
   The HTML UI exposes the same continuation without displaying provider cursors.
+- Use `seniorities`, for example `["junior", "mid"]`, to match any selected level.
+  An empty list means no level filter. Legacy JSON and saved searches with a
+  single `seniority` still work. Eldorado accepts the list natively; with
+  multiple levels, bezrobocie.co results are filtered locally from its bounded
+  result set instead of making a separate provider call for every level.
 - Some filters use verified native parameters; the rest apply only to fetched offers.
   The local UI labels unknown fields separately from known mismatches. Salary
   threshold tests whether disclosed monthly PLN figures can reach it. Unknown periods

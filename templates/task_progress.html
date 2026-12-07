@@ -1,11 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Task processing · CV Tailor{% endblock %}
 {% block content %}
+{% set selected_offers = task.payload.get('job_search', {}).get('offers', {}) %}
 <section class="workspace-head">
   <div>
     <p class="eyebrow">BACKGROUND TASK</p>
     <h1 id="task-title">
-      {% if task.kind == 'batch' %}
+      {% if selected_offers and task.status in ['completed', 'cancelled', 'failed', 'rejected'] %}
+        Selected CV batch
+      {% elif task.kind == 'batch' %}
         Processing selected job offers
       {% elif task.kind == 'benchmark' %}
         Benchmarking offer analysis
@@ -23,12 +26,14 @@
       {% set job = task.payload.get('job', {}) %}
       {% if job.get('role') %}
         <strong>{{ job.get('role') }}</strong> at <em>{{ job.get('company', 'Unnamed company') }}</em>
+      {% elif selected_offers %}
+        {{ selected_offers|length }} selected {{ 'offer' if selected_offers|length == 1 else 'offers' }}
       {% else %}
         Processing request...
       {% endif %}
     </p>
   </div>
-  <div class="actions"><a href="{{ app_root_path|default('') }}/history">Saved analyses</a>{% if job.get('job_url') %}<a href="{{ job.get('job_url') }}" target="_blank" rel="noopener noreferrer">Original job</a>{% endif %}</div>
+  <div class="actions"><a href="{{ app_root_path|default('') }}/history">Saved analyses</a>{% if selected_offers %}<a href="{{ app_root_path|default('') }}/job-search">Back to Job Search</a>{% endif %}{% if job.get('job_url') %}<a href="{{ job.get('job_url') }}" target="_blank" rel="noopener noreferrer">Original job</a>{% endif %}</div>
   <div class="truth-badge" id="task-status-badge">
     <span class="{% if task.status not in ['failed', 'completed', 'rejected', 'cancelled'] %}pulse-indicator{% endif %}" id="task-badge-icon">
       {% if task.status == 'failed' %}⚠️{% elif task.status == 'completed' %}✓{% elif task.status in ['rejected', 'cancelled'] %}—{% else %}⚡{% endif %}
@@ -76,12 +81,14 @@
     </form>
     <p id="batch-cancel-requested" role="status" {% if not task.cancellation_requested|default(false) %}hidden{% endif %}>Cancellation requested — waiting for the current offer to finish safely. Saved results are kept; this may take the remaining per-offer execution budget.</p>
   </section>
+  {% if not selected_offers %}
   <section id="batch-cancelled-results" {% if task.status != 'cancelled' %}hidden{% endif %}>
     <h2>Batch cancelled — saved results kept</h2>
     <p>Remaining offers were not started. No automatic retry was scheduled.</p>
     <ul>{% for item in (task.result or {}).get('items', []) %}{% if item.get('draft_id') %}<li><a href="{{ app_root_path|default('') }}/analysis/{{ item.draft_id }}">Saved analysis {{ loop.index }}</a></li>{% endif %}{% endfor %}</ul>
     <a href="{{ app_root_path|default('') }}/history">Open saved analyses and CVs</a>
   </section>
+  {% endif %}
   {% endif %}
   <div class="task-card-header">
     <div class="task-stage-badge">
@@ -151,12 +158,37 @@
   </div>
 </div>
 
+{% set batch_items = (task.result or {}).get('items', []) %}
+{% if selected_offers and batch_items and task.status in ['completed', 'cancelled', 'failed'] %}
+<section aria-labelledby="selected-results-heading">
+  <h2 id="selected-results-heading">Results for selected offers</h2>
+  {% set statuses = {'completed':'CV ready', 'draft_ready':'Draft ready', 'review_required':'Review required', 'manual_required':'Could not import automatically', 'failed':'Failed', 'cancelled':'Not processed'} %}
+  {% for item in batch_items %}
+  {% set offer = selected_offers.get(item.url, {}) %}
+  <article class="card job-result">
+    <h3>{{ offer.get('title', 'Job offer') }}</h3>
+    {% if offer.get('company') %}<p>{{ offer.company }}</p>{% endif %}
+    <p><strong>{{ statuses.get(item.status, item.status|capitalize) }}</strong></p>
+    {% if item.error %}<p>{{ item.error|ui_text }}</p>{% endif %}
+    <div class="job-actions">
+      <a href="{{ item.url }}" rel="noreferrer">View offer</a>
+      {% if item.analysis_url %}<a href="{{ app_root_path|default('') }}{{ item.analysis_url }}">Open analysis</a>{% endif %}
+      {% if item.pdf_url %}<a href="{{ app_root_path|default('') }}{{ item.pdf_url }}">Download PDF</a>{% endif %}
+      {% if item.docx_url %}<a href="{{ app_root_path|default('') }}{{ item.docx_url }}">Download DOCX</a>{% endif %}
+      {% if item.status == 'manual_required' %}<a href="{{ app_root_path|default('') }}/">Open New match</a>{% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+{% if task.status in ['queued', 'running'] %}
 <noscript>
   <meta http-equiv="refresh" content="3">
   <p class="field-hint" style="text-align: center; margin-top: 1rem;">
     Refreshing status every 3 seconds...
   </p>
 </noscript>
+{% endif %}
 
 <script src="{{ app_root_path|default('') }}/static/task_progress.js?v={{ asset_version }}" defer></script>
 {% endblock %}

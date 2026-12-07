@@ -47,7 +47,7 @@ def response_for(request, task, status_code=200):
                         headers=headers)
 
 
-def submit(request, spec, csrf_token, client_key):
+def enqueue_batch(request, spec, csrf_token, client_key, *, job_search=None):
     queue_control_guard(request, csrf_token)
     if request.app.state.settings.demo_mode:
         raise HTTPException(403, 'Batch generation is disabled for the demo account')
@@ -55,6 +55,8 @@ def submit(request, spec, csrf_token, client_key):
         raise HTTPException(422, 'Selected provider is not configured')
     manager = request.app.state.task_manager
     payload = {'batch': spec.model_dump(mode='json')}
+    if job_search is not None:
+        payload['job_search'] = job_search
     key = compute_idempotency_key('batch', client_key=client_key)
     def check_budget():
         try:
@@ -65,7 +67,11 @@ def submit(request, spec, csrf_token, client_key):
     # Existing idempotent results remain readable after the budget is exhausted.
     # This is a non-consuming preflight, not a reservation: charge() is still
     # authoritative if another task consumes the last call after admission.
-    task = manager.get_or_create_idempotent(TaskKind.BATCH, payload, key, before_create=check_budget)
+    return manager.get_or_create_idempotent(TaskKind.BATCH, payload, key, before_create=check_budget)
+
+
+def submit(request, spec, csrf_token, client_key):
+    task = enqueue_batch(request, spec, csrf_token, client_key)
     return response_for(request, task, 202 if task.status in {TaskStatus.QUEUED, TaskStatus.RUNNING} else 200)
 
 

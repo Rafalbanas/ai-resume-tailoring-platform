@@ -289,7 +289,7 @@ async def request_context(request: Request, call_next):
                     # The export worker owns the mutation lock during CPU work;
                     # repeated admission and pause/reject must remain responsive.
                     scheduling = path.startswith('/queue/') or path in {'/api/v1/benchmarks', '/api/v1/batches', '/api/v1/batches/upload',
-                                                                         '/job-search/search', '/job-search/select',
+                                                                         '/job-search/search', '/job-search/select', '/job-search/generate',
                                                                          '/job-search/providers/test', '/api/v1/job-search'} or (
                         generation and getattr(request.state, 'background_export', False))
                     if not public and path != '/logout' and not scheduling:

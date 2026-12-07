@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 ProviderID = Literal['bezrobocie', 'eldorado']
 WorkMode = Literal['remote', 'hybrid', 'office']
+Seniority = Literal['intern', 'junior', 'mid', 'senior', 'c_level']
 Contract = Literal['b2b', 'employment', 'mandate', 'internship']
 JobState = Literal['reviewed', 'interested', 'rejected', 'applied']
 FilterText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
@@ -17,7 +18,7 @@ class JobSearchQuery(BaseModel):
     work_modes: list[WorkMode] = Field(default_factory=list, max_length=3)
     remote_anywhere: bool = True
     work_country: str = Field(default='PL', pattern=r'^(?:[A-Z]{2})?$')
-    seniority: Literal['intern', 'junior', 'mid', 'senior', 'c_level'] | None = None
+    seniorities: list[Seniority] = Field(default_factory=list, max_length=5)
     contract: Contract | None = None
     salary_min: int | None = Field(default=None, ge=0, le=1_000_000)
     technologies: list[FilterText] = Field(default_factory=list, max_length=10)
@@ -37,6 +38,8 @@ class JobSearchQuery(BaseModel):
             data['cities'] = [data['city']]
         if 'work_modes' not in data and data.get('work_mode'):
             data['work_modes'] = [data['work_mode']]
+        if 'seniorities' not in data and data.get('seniority') is not None:
+            data['seniorities'] = [data['seniority']]
         if 'remote_anywhere' not in data and ('city' in data or 'work_mode' in data):
             data['remote_anywhere'] = False
             data.setdefault('work_country', '')
@@ -46,6 +49,7 @@ class JobSearchQuery(BaseModel):
     def canonical_filters(self):
         self.cities = list(dict.fromkeys(city for city in self.cities if city))
         self.work_modes = list(dict.fromkeys(self.work_modes))
+        self.seniorities = sorted(set(self.seniorities))
         if self.radius_km and not self.cities:
             raise ValueError('Enter at least one city to use a radius.')
         return self
