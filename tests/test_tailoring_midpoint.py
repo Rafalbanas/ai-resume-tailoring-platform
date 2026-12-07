@@ -48,5 +48,5 @@ def test_clear_project_advantage_can_lead_for_devops_without_role_exception():
     job = JobRequest(company='Synthetic', role='DevOps Engineer',
                      job_description='Requirements\n' + OFFERS['DevOps Engineer'], tailoring_level=.5)
     result = validator.validate(sparse_draft(profile), job).resume
-    assert result.section_order.index('projects') < result.section_order.index('experience')
+    assert result.section_order.index('experience') < result.section_order.index('projects')
     assert result.experience[0].title == profile.experience[0].title

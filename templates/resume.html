@@ -9,7 +9,7 @@
       <h2>Contact</h2>
       {% for contact in contacts %}<p><span class="contact-label">{{ contact.label }}</span>{% if contact.target %}<a href="{{ contact.target }}">{{ contact.display }}</a>{% else %}<span class="contact-value">{{ contact.display }}</span>{% endif %}</p>{% endfor %}
     </section>
-    {% if resume.core_skills %}<section class="sidebar-section"><h2>Skills</h2><ul class="skill-list">{% for skill in resume.core_skills %}<li>{{ skill }}</li>{% endfor %}</ul></section>{% endif %}
+    {% if resume.core_skills %}<section class="sidebar-section"><h2>Skills</h2><ul class="skill-list">{% for skill in resume.skill_rows %}<li>{{ skill }}</li>{% endfor %}</ul></section>{% endif %}
     {% if languages %}<section class="sidebar-section"><h2>Languages</h2><p>{{ languages|join(" · ") }}</p></section>{% endif %}
     {% if resume.interests and resume.interests|length > 0 %}<section class="sidebar-section interests-block"><h2>Interests</h2><ul class="skill-list interest-list">{% for interest in resume.interests %}<li>{{ interest }}</li>{% endfor %}</ul></section>{% endif %}
   </aside>
@@ -19,7 +19,7 @@
     <div class="main-sections">
         {% for section_name in section_order %}
         {% if section_name == 'summary' and resume.professional_summary %}<section><h2>Professional Summary</h2><p>{{ resume.professional_summary }}</p></section>{% endif %}
-        {% if section_name == 'skills' and template_name == 'ats_classic' and resume.core_skills %}<section><h2>Core Skills</h2><p>{{ resume.core_skills|join(' · ') }}</p></section>{% endif %}
+        {% if section_name == 'skills' and template_name == 'ats_classic' and resume.core_skills %}<section><h2>Core Skills</h2><p>{{ resume.skill_rows|join(' · ') }}</p></section>{% endif %}
         {% if section_name == 'learning' and resume.currently_learning %}<section class="currently-learning"><h2>Currently learning</h2><ul>{% for item in resume.currently_learning %}<li>{{ item.name }} — {{ item.status }}</li>{% endfor %}</ul></section>{% endif %}
         {% if section_name == 'languages' and template_name == 'ats_classic' and languages %}<section><h2>Languages</h2><p>{{ languages|join(' · ') }}</p></section>{% endif %}
         {% if section_name == 'experience' and resume.experience %}<section data-resume-start="experience"><h2>Experience</h2>{% for item in resume.experience %}<div class="entry experience-entry"{% if not loop.first %} data-resume-start="experience-{{ loop.index }}"{% endif %}><div class="entry-head"><h3>{{ item.title }} · {{ item.company }}</h3><span>{{ item.dates }}</span></div><ul>{% for bullet in item.bullets %}<li>{{ bullet.text }}</li>{% endfor %}</ul></div>{% endfor %}</section>{% endif %}

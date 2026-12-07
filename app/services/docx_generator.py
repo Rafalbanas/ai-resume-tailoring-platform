@@ -101,7 +101,7 @@ def _generate_docx_local(
         document.add_paragraph(resume.professional_summary)
     if resume.core_skills:
         document.add_heading("Core Skills", level=1)
-        document.add_paragraph(" • ".join(resume.core_skills))
+        document.add_paragraph(" • ".join(resume.skill_rows))
     if resume.currently_learning:
         document.add_heading("Currently learning", level=1)
         for item in resume.currently_learning:

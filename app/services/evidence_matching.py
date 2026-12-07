@@ -3,12 +3,12 @@
 These rules establish documented scope, never infer mastery from a technology
 name. Matching does not change the stricter automatic CV export boundary.
 """
-import calendar
 import re
 from dataclasses import dataclass
 from datetime import date
 
 from app.models.job import RequirementStatus as Status
+from app.services.employment_dates import employment_boundary
 from app.services.fact_catalog import FactEntry
 
 FAMILIES = {
@@ -71,26 +71,6 @@ class EvidenceMatch:
 
     def legacy_tuple(self):
         return self.status, [e.text for e in self.entries], [e.source_id for e in self.entries], self.reason
-
-
-def _month(value: str, *, end: bool, as_of: date) -> date | None:
-    if re.fullmatch(r'present|current|now|obecnie', value.strip(), re.I):
-        return as_of if end else None
-    # Year-only dates cannot establish precise tenure; never assume January.
-    match = re.fullmatch(r'(\d{4})[-/](\d{1,2})', value.strip())
-    if match:
-        year, month = int(match[1]), int(match[2])
-    else:
-        match = re.fullmatch(r'([A-Za-z]+)\s+(\d{4})', value.strip())
-        if not match:
-            return None
-        months = {name.casefold(): i for i in range(1, 13) for name in (calendar.month_abbr[i], calendar.month_name[i])}
-        month, year = months.get(match[1].casefold(), 0), int(match[2])
-    if not 1 <= month <= 12 or not 1900 <= year <= 2200:
-        return None
-    if end:
-        month, year = (1, year + 1) if month == 12 else (month + 1, year)
-    return date(year, month, 1)
 
 
 class EvidenceMatcher:
@@ -223,7 +203,8 @@ class EvidenceMatcher:
         for index, exp in enumerate(self.catalog.profile.experience):
             if index not in owners:
                 continue
-            start, end = _month(exp.start, end=False, as_of=self.as_of), _month(exp.end, end=True, as_of=self.as_of)
+            start = employment_boundary(exp.start, end=False, as_of=self.as_of)
+            end = employment_boundary(exp.end, end=True, as_of=self.as_of)
             if start and end and start < min(end, self.as_of):
                 intervals.append((start, min(end, self.as_of)))
         merged = []
@@ -271,7 +252,8 @@ class EvidenceMatcher:
                 relevant = [e for e in facts if terms and all(re.search(r'\b' + v + r'\b', e.text, re.I) for v in terms)]
             relevant = self._specialist_tenure_entries(relevant, name)
             entries.extend(relevant)
-            start, end = _month(exp.start, end=False, as_of=self.as_of), _month(exp.end, end=True, as_of=self.as_of)
+            start = employment_boundary(exp.start, end=False, as_of=self.as_of)
+            end = employment_boundary(exp.end, end=True, as_of=self.as_of)
             if relevant and start and end and start < min(end, self.as_of):
                 intervals.append((start, min(end, self.as_of)))
                 scope = 'explicit specialist duties' if specialist_scope else 'systems administration/infrastructure' if systems_role and any(re.search(core, e.text, re.I) for e in relevant) else 'related Windows/network technical troubleshooting' if systems_role else 'relevant duties'

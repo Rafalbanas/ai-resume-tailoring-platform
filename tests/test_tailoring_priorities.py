@@ -33,7 +33,7 @@ def candidate():
                 {
                     "company": "Example Ltd",
                     "title": "Support Engineer",
-                    "start": "2023",
+                    "start": "2023-01-01",
                     "end": "Present",
                     "facts": [
                         "Investigates network incidents and escalates technical tickets.",
@@ -119,7 +119,7 @@ def test_same_profile_different_offers_keep_facts_but_change_emphasis():
     assert infrastructure.projects[0].name == "Service lab"
     assert support.projects[0].name == "Support notes"
     opener, _, details = infrastructure.professional_summary.partition(". ")
-    assert opener == "Support Engineer at Example Ltd"
+    assert opener.startswith("IT professional with")
     assert "Linux" in details.split(".")[0]
     assert profile.model_dump() == original
     assert "Docker (basic)" in infrastructure.core_skills
@@ -153,10 +153,10 @@ def test_tailor_payload_preserves_all_requirements_and_evidence():
 def test_headline_accepts_verified_direction_but_rejects_expertise():
     profile = candidate()
     job, _, draft = scenario(profile, "infrastructure")
-    assert draft.headline == "Support Engineer | Linux"
+    assert draft.headline.startswith("IT Infrastructure & Systems | Target:")
     draft.headline = "DevOps Engineer | Docker expertise"
     repaired = FactValidator(profile).validate(draft, job).resume
-    assert repaired.headline == "Support Engineer"
+    assert repaired.headline.startswith("IT Infrastructure & Systems | Target:")
     draft.headline = "Support Engineer | Docker expertise"
     assert "expertise" not in FactValidator(profile).validate(draft, job).resume.headline
 

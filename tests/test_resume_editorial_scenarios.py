@@ -66,7 +66,8 @@ def test_synthetic_editorial_scenarios(case):
     assert profile.model_dump() == original
     assert [e.title for e in result.experience] == [e.title for e in profile.experience]
     assert [e.company for e in result.experience] == [e.company for e in profile.experience]
-    assert result.headline == profile.experience[0].title
+    expected_headline = 'IT Infrastructure & Systems | Target: DevOps' if case == 'A' else profile.experience[0].title
+    assert result.headline == expected_headline
     assert 'Unsupported expert' not in result.professional_summary
     assert result.professional_summary.endswith('.')
     assert 'Background: Administers' not in result.professional_summary

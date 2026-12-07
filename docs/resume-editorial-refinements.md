@@ -150,3 +150,17 @@ and review flow, with the source-bound fallback on rejection.
 Saved CVs, production profiles, manual skill membership, providers, recovery,
 source IDs and provenance remain unchanged. PDF/DOCX/HTML use existing templates.
 No dependency, migration, extra routine AI call or deployment is required.
+## Application-support editorial regression
+
+For postings explicitly about supporting customer or partner applications,
+the automatic summary can lead with the candidate's documented support remit
+instead of infrastructure boilerplate. This selection can use Polish or English
+posting duties; neither the posting nor the role title becomes candidate evidence.
+Project ranking considers documented analytics work only when the posting
+actually asks for it. In tightly tailored results, the project technology list
+is abbreviated from existing verified technologies.
+
+Reviewed bullets for ended employment now receive a limited past-tense correction
+after ownership and evidence checks. Their attestation is refreshed only for the
+accepted bullet, never for a replacement claim. Current roles and existing
+saved documents are not rewritten.

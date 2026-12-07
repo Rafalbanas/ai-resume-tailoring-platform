@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -209,13 +210,30 @@ class SkillsBank:
         # (even empty) must never be padded with unrelated verified skills.
         structured = not requested_only and source_units is not None
         source_scores = {s.id: calculate_skill_relevance(self.aliases_for(s), source_units or []) for s in eligible} if structured else {}
-        if structured:
-            eligible = [s for s in eligible if source_scores[s.id] > 0]
-
+        from app.services.infrastructure_editorial import FAMILIES, groups
         from app.services.job_sections import relevance_text
         from app.services.role_focus import target_focus
         title, _, description = job_text.partition('\n')
         focus = target_focus(title, description)
+        transfer = {}
+        if structured and tailoring_level <= .5 and focus.family in FAMILIES and re.search(r'\bdevops\b', title, re.I):
+            for skill in eligible:
+                # This is presentation relevance, never a substitution for the
+                # tool named in a requirement. Keep domain-specific ML out.
+                if 'ml' in skill.category.casefold() or 'machine learning' in skill.name.casefold():
+                    continue
+                topics = groups(skill.name)
+                if topics:
+                    transfer[skill.id] = topics
+                else:
+                    # A generic alias such as Python or API can be used to
+                    # retrieve related evidence but should not elevate a
+                    # specific library above the systems skills.
+                    source_scores[skill.id] = calculate_skill_relevance(
+                        [skill.name, self.wording(skill)], source_units or [],
+                    )
+        if structured:
+            eligible = [s for s in eligible if source_scores[s.id] > 0 or s.id in transfer]
         if focus.evidence_led and not requested_only:
             job_text = relevance_text(job_text)
         normalized_job = _normal(job_text)
@@ -327,6 +345,30 @@ class SkillsBank:
             # when the profile has a long skills bank in an unrelated order.
             ranked.sort(key=lambda s: (-source_scores.get(s.id, 0), tailoring_level <= .5 and role_relevance(s) == 0,
                                       (1 - weight) * target_order[s.id] + weight * source_order[s.id]))
+        if transfer:
+            explicit = [s for s in ranked if source_scores[s.id] > 0]
+            covered = set().union(*(transfer.get(s.id, set()) for s in explicit))
+            inferred = [s for s in ranked if source_scores[s.id] == 0]
+            inferred.sort(key=lambda s: any(e.source_type == 'employment' and self.evidence_supports(s, e)
+                                            for e in s.evidence), reverse=True)
+            complementary, extra = [], []
+            for skill in inferred:
+                topics = transfer[skill.id]
+                if topics - covered:
+                    complementary.append(skill)
+                    covered.update(topics)
+                else:
+                    extra.append(skill)
+            counts = Counter(topic for s in [*explicit, *complementary] for topic in transfer.get(s.id, ()))
+            balanced = []
+            while extra:
+                # Expand topic coverage evenly. A long list of verified
+                # networking tools must not displace every delivery skill.
+                index = min(range(len(extra)), key=lambda i: min(counts[t] for t in transfer[extra[i].id]))
+                skill = extra.pop(index)
+                balanced.append(skill)
+                counts.update(transfer[skill.id])
+            ranked = [*explicit, *complementary, *balanced]
         chosen: list[VerifiedSkill] = []
         ai_dev_count = 0
         chosen_labels: set[str] = set()

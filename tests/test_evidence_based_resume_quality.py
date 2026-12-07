@@ -73,7 +73,12 @@ def test_tailoring_uses_canonical_documents_and_preserves_profile(role):
     assert 'production cluster' not in result.resume.model_dump_json()
     assert [(e.company, e.title) for e in result.resume.experience] == [(e.company, e.title) for e in candidate.experience]
     assert any('Unsupported AI bullet' in warning for warning in result.warnings)
-    assert result.resume.headline == candidate.experience[0].title
+    from app.services.role_focus import target_focus
+    focus = target_focus(job.role, job.relevance_text, analysis)
+    if focus.family in {'devops', 'infrastructure', 'system_administration'}:
+        assert result.resume.headline.startswith('IT Infrastructure & Systems | Target:')
+    else:
+        assert result.resume.headline == candidate.experience[0].title
     verified = validator.validate(sparse_draft(candidate), job).resume
     assert validator.validate(verified, job).resume == verified
 

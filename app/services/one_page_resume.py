@@ -3,6 +3,7 @@ from copy import deepcopy
 
 from app.services.content_quality import deduplicate_bullets, evidence_specificity, high_value_detail
 from app.services.fact_catalog import normalized_tokens
+from app.services.infrastructure_editorial import FAMILIES, employment_relevance, groups, project_relevance
 from app.services.role_focus import target_focus
 
 
@@ -33,6 +34,7 @@ def prefer_one_page(resume, validator, job_text, fits, *, known_overflow=False):
                                     protected.add(resolved.source_id if resolved else evidence.source_id)
     title, _, description = job_text.partition('\n')
     focus = target_focus(title, description, validator.analysis)
+    infrastructure = resume.group_core_skills and focus.family in FAMILIES
     terms = focus.terms if focus.evidence_led else normalized_tokens(job_text)
 
     def priority(ids):
@@ -59,6 +61,8 @@ def prefer_one_page(resume, validator, job_text, fits, *, known_overflow=False):
                         priority(bullet.source_fact_ids) or role_relevant(bullet.text))
                     if focus.duties and focus.professional_required and bullet is lead and role_relevant(bullet.text):
                         important = True
+                    if infrastructure and employment_relevance(bullet.text):
+                        important = True
                     if not important and not protected.intersection(bullet.source_fact_ids):
                         options.append((utility(bullet.text, bullet.source_fact_ids), -i, 'bullet', i, j))
         # Keep the strongest relevant project intact; it may be the only
@@ -69,7 +73,9 @@ def prefer_one_page(resume, validator, job_text, fits, *, known_overflow=False):
         keep_first = first_utility[0] > 0 or first_utility[1] > 0 or first_utility[2] >= 2
         start = 1 if keep_first else 0
         for i, project in enumerate(draft.projects[start:], start=start):
-            if not protected.intersection(project.source_fact_ids):
+            if not protected.intersection(project.source_fact_ids) and not (
+                infrastructure and project_relevance(project.description)
+            ):
                 options.append((utility(project.description, project.source_fact_ids), -i, 'project', i, 0))
         # Remove only non-matching lower-priority entries, never a required
         # skill or its Basic/Junior qualifier. An unrelated item does not
@@ -82,7 +88,7 @@ def prefer_one_page(resume, validator, job_text, fits, *, known_overflow=False):
                     for e in skill.evidence)] if skill else [])
                 direct = (validator.skills_bank.mentioned(skill, job_text) if skill else
                           bool(normalized_tokens(wording) & terms))
-                if not direct and not protected.intersection(ids):
+                if not direct and not protected.intersection(ids) and not (infrastructure and groups(wording)):
                     options.append((utility(wording, ids), -i, 'skill', i, 0))
         if draft.interests:
             options.append(((-1, -1, -1, -1), 0, 'interests', 0, 0))

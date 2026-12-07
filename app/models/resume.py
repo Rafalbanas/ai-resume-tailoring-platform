@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
@@ -64,7 +64,8 @@ class TailoredResume(BaseModel):
         self._summary_attestation = value
     currently_learning: list[ResumeLearningSkill] = Field(default_factory=list, max_length=8)
     core_skills: list[str] = Field(max_length=18)
-    selected_skill_ids: list[str] = Field(default_factory=list, max_length=16)
+    group_core_skills: Optional[bool] = None
+    selected_skill_ids: list[str] = Field(default_factory=list, max_length=18)
     experience: list[ResumeExperience]
     education: list[ResumeEducation] = Field(default_factory=list)
     projects: list[ResumeProject] = Field(default_factory=list, max_length=3)
@@ -73,6 +74,14 @@ class TailoredResume(BaseModel):
     selected_interest_ids: list[str] = Field(default_factory=list)
     section_order: list[Literal['summary', 'skills', 'learning', 'languages', 'experience', 'education', 'projects', 'certifications', 'interests']] = Field(default_factory=list, max_length=9)
     excluded_sections: list[Literal['summary', 'skills', 'learning', 'languages', 'experience', 'education', 'projects', 'certifications', 'interests']] = Field(default_factory=list, max_length=9)
+
+    @property
+    def skill_rows(self):
+        if self.group_core_skills:
+            from app.services.infrastructure_editorial import grouped_skill_rows
+
+            return grouped_skill_rows(self.core_skills)
+        return self.core_skills
 
 
 class WorkflowResponse(BaseModel):

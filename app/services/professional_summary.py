@@ -1,7 +1,9 @@
 """Select concise source sentences; job text influences order, never candidate facts."""
 import re
+from datetime import date
 
 from app.services.fact_catalog import FactCatalog, normalized_tokens
+from app.services.wording_utils import apply_past_tense_if_finished
 
 _ACTIVITY_VERBS = {
     'integrated': 'integrating', 'integrates': 'integrating',
@@ -167,7 +169,9 @@ def build_summary(catalog: FactCatalog, role: str, *, compact: bool = False, pri
     Projects can supply integration evidence, but cannot become job experience.
     """
     from app.services.role_focus import role_family, role_focus_score
+    from app.services.support_editorial import customer_application_support, support_signals
     tailored = bool(focus and focus.evidence_led and tailoring_level < 1)
+    customer_support = bool(tailored and customer_application_support(focus))
     family = focus.family if tailored else role_family(role)
     score = focus.score if tailored else lambda text: role_focus_score(text, role)
     entries = [e for e in catalog.prompt_entries
@@ -245,6 +249,8 @@ def build_summary(catalog: FactCatalog, role: str, *, compact: bool = False, pri
                     extra = scoped('Project work: ', group[1:])
                     sentences.append(extra.replace('Project work includes ', 'Project experience also includes ', 1)
                                      .replace('Project work: ', 'Additional project evidence: ', 1))
+            elif index == 0 and customer_support:
+                sentences.extend(part + '.' for part in group)
             else:
                 sentences.append(clauses(group) + '.')
         return ' '.join(sentences)
@@ -344,12 +350,30 @@ def build_summary(catalog: FactCatalog, role: str, *, compact: bool = False, pri
         # advertised title cannot confer a new occupation, even in a fallback.
         if catalog.profile.experience:
             current = catalog.profile.experience[0]
-            fact = next((e for e in entries if e.kind == 'experience' and e.owner_index == 0), None)
-            if fact:
+            latest = [e for e in entries if e.kind == 'experience' and e.owner_index == 0]
+            opening = None
+            if customer_support:
+                # Put the verified remit up front instead of repeating the
+                # job title already shown in the heading and experience.
+                for entry in sorted(latest, key=lambda e: len(support_signals(e.text)), reverse=True):
+                    activity = activity_clause(entry.text)
+                    if len(support_signals(entry.text)) >= 2 and not generic_duty(entry.text):
+                        clause = ('Experience includes ' + activity if activity else
+                                  apply_past_tense_if_finished(entry.text, current.end, date.today()))
+                        add(0, entry, clause)
+                        if groups[0]:
+                            opening = entry
+                            break
+                if opening and not re.search(r'\bescalat\w*\b', opening.text, re.I):
+                    escalation = next((e for e in latest if e is not opening and len(e.text) <= 165
+                                       and re.search(r'\bescalat\w*\b', e.text, re.I)), None)
+                    if escalation:
+                        add(0, escalation, apply_past_tense_if_finished(escalation.text, current.end, date.today()))
+            if latest and not groups[0]:
                 identity = f'{current.title} at {current.company}' if current.end.casefold() in {'present', 'current', 'now', 'obecnie'} else f'Experience as {current.title} at {current.company}'
-                add(0, fact, identity)
+                add(0, latest[0], identity)
                 # Identity cites this owner, but has not displayed the duty.
-                used.discard(fact.source_id)
+                used.discard(latest[0].source_id)
         def summary_rank(entry):
             topical = score(entry.text)
             overlap = len(normalized_tokens(entry.text) & tokens)
@@ -370,7 +394,7 @@ def build_summary(catalog: FactCatalog, role: str, *, compact: bool = False, pri
         ranked = sorted(entries, key=summary_rank, reverse=True)
         used_priorities = set()
         detail_owners = set()
-        details = 0
+        details = 2 if customer_support and len(groups[0]) > 1 else 0
         focused = any(score(e.text) for e in ranked)
         for entry in ranked:
             if entry.source_id in used:

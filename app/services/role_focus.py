@@ -22,7 +22,8 @@ def role_family(role):
         return 'software'
     if re.search(r'\b(?:DevOps|SRE|Site Reliability Engineer|Platform Engineer|Infrastructure Engineer)\b', title, re.I):
         return 'devops'
-    if re.search(r'\b(?:(?:systems?|Linux|Windows) administrator|administrator(?: IT| systemów| systemow))\b', title, re.I):
+    if re.search(r'\b(?:(?:systems?|Linux|Windows) administrator|'
+                 r'administrator(?:ka)?(?:\s*/\s*administrator(?:ka)?)?\s+(?:IT|systemów|systemow))\b', title, re.I):
         return 'system_administration'
     return 'other'
 

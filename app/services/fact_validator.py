@@ -16,6 +16,14 @@ from app.models.resume import (
 from app.services.content_quality import evidence_specificity, generic_duty, high_value_detail, scope_mentions
 from app.services.employment_dates import format_employment_dates
 from app.services.fact_catalog import FactCatalog, normalized_tokens
+from app.services.infrastructure_editorial import (
+    FAMILIES,
+    employment_relevance,
+    groups,
+    infrastructure_summary,
+    project_relevance,
+    target_headline,
+)
 from app.services.languages import is_language_skill
 from app.services.professional_summary import build_summary, deduplicate_summary
 from app.services.role_focus import TargetFocus, target_focus
@@ -127,6 +135,9 @@ class FactValidator:
         if job.workflow != 'custom' and not preserve_skills:
             draft.section_order = self._section_order(job)
             draft.excluded_sections = []
+            draft.group_core_skills = bool(job.tailoring_level <= .5
+                                       and self._target(job).family in FAMILIES
+                                       and re.search(r'\bdevops\b', job.role, re.I))
         warnings: list[str] = []
         learning = self.skills_bank.learning_for_job(f"{job.role}\n{job.relevance_text}") if self.skills_bank else []
         if preserve_skills:
@@ -166,7 +177,7 @@ class FactValidator:
                 list(dict.fromkeys(requested_ids)),
                 f"{job.role}\n{job.relevance_text}",
                 minimum=0 if preserve_skills else GENERATED_CV_SKILL_TARGET,
-                maximum=16,
+                maximum=18 if draft.group_core_skills else 16,
                 requested_only=preserve_skills,
                 tailoring_level=job.tailoring_level,
                 source_units=source_units,
@@ -238,7 +249,8 @@ class FactValidator:
                 source_order = list(dict.fromkeys(allowed_skills.values()))
                 scores = {value: calculate_skill_relevance([value], source_units) for value in source_order}
                 skill_target = sorted(
-                    (value for value in source_order if scores[value] > 0),
+                    (value for value in source_order if scores[value] > 0
+                     or (draft.group_core_skills and groups(value))),
                     key=lambda value: (
                         -scores[value], -focus.score(value),
                         -int(bool(normalized_tokens(value) & context_terms)), source_order.index(value),
@@ -273,6 +285,12 @@ class FactValidator:
         if (not preserve_skills and job.workflow != 'custom' and job.tailoring_level < 0.75
                 and draft.headline.strip() in {occupation, job.role.strip(), ''}):
             verified_headline = self._direction_headline(occupation, draft.core_skills, job)
+        if job.workflow == 'job' and job.tailoring_level <= .5:
+            direction = target_headline(self._target(job), job.role, (
+                entry for entry in self.catalog.prompt_entries if entry.kind == 'experience'
+            ))
+            if direction and (not preserve_skills or draft.headline == direction):
+                verified_headline = direction
         if draft.headline.strip() and draft.headline.strip() not in {job.role.strip(), verified_headline}:
             warnings.append("Unsupported or non-deterministic headline was replaced with verified role and skills")
         draft.headline = verified_headline
@@ -282,6 +300,14 @@ class FactValidator:
         summary, summary_ids = build_summary(self.catalog, summary_role, priorities=self.fact_priorities,
                                             tailoring_level=job.tailoring_level,
                                             focus=self._target(job) if job.workflow == 'job' else None)
+        technical_summary = ''
+        if (job.workflow == 'job' and job.tailoring_level <= .5 and self._target(job).family in FAMILIES
+                and not preserve_skills):
+            technical_summary, technical_ids = infrastructure_summary(
+                self.catalog, self._target(job), self.fact_priorities,
+            )
+            if technical_summary:
+                summary, summary_ids = technical_summary, technical_ids
         summary_entries = self.catalog.valid(draft.summary_source_fact_ids)
         model_ids = [e.source_id for e in summary_entries if e.kind in {"summary", "experience", "project"}
                      and (e.kind == "summary" or ":fact:" in e.source_id)]
@@ -289,30 +315,51 @@ class FactValidator:
         from app.services.content_quality import deduplicate_bullets, deduplicate_text, quality_issues, unfinished
         from app.services.cv_content_policy import internal_annotation, networking_terminology_issue
         from app.services.ml_terminology import ml_terminology_issue
-        from app.services.summary_review import sign_source_summary, sign_summary, valid_summary_attestation
+        from app.services.summary_review import (
+            sign_source_summary,
+            sign_summary,
+            valid_source_summary,
+            valid_summary_attestation,
+        )
         reviewed = (all(self.catalog.get(i) for i in draft.summary_source_fact_ids)
                     and not internal_annotation(draft.professional_summary)
                     and not networking_terminology_issue(draft.professional_summary)
                     and valid_summary_attestation(draft, self.profile, self.review_key))
         if reviewed:
             model_ids = [e.source_id for e in summary_entries]
+        source_attested = (preserve_skills and all(self.catalog.get(i) for i in draft.summary_source_fact_ids)
+                           and valid_source_summary(draft, self.profile, self.review_key))
+        if source_attested:
+            model_ids = [e.source_id for e in summary_entries]
         project_scope_missing = any(e.kind == 'project' for e in summary_entries) and not re.search(
             r'\bproject\w*\b|\bportfolio\b|\bthesis\b|\bacademic\b|\bprojekt\w*\b',
             draft.professional_summary, re.I)
         from app.services.professional_summary import broken_activity_summary, employment_scope_issue
+        from app.services.support_editorial import customer_application_support, support_signals
+        underfocused = (not preserve_skills and job.workflow == 'job' and job.tailoring_level <= 0.5
+                        and customer_application_support(self._target(job))
+                        and {'partners', 'applications'} <= support_signals(summary)
+                        and 'partners' not in support_signals(draft.professional_summary))
+        technical_transition = bool(technical_summary)
         if (unfinished(draft.professional_summary) or networking_terminology_issue(draft.professional_summary)
                 or ml_terminology_issue(draft.professional_summary)
                 or broken_activity_summary(draft.professional_summary, summary_entries)
                 or len(re.findall(r'\bproject work(?:\s*:|\s+includes\b)', draft.professional_summary, re.I)) > 1
                 or project_scope_missing
+                or underfocused
+                or technical_transition
                 or employment_scope_issue(draft.professional_summary, summary_entries, self.profile)
-                or (sentence_count > 5 and not reviewed)
+                or (sentence_count > 5 and not (reviewed or source_attested))
                 or (not reviewed and not preserve_skills and sentence_count < 3 and len(draft.professional_summary) < 300
                     and len(set(summary_ids)) >= 3
                     and len(re.split(r"(?<=[.!?])\s+(?=[A-Z])", summary)) >= 3)
-                or not (reviewed or self.catalog.supports_paraphrase(draft.professional_summary, model_ids))):
+                or not (reviewed or source_attested or self.catalog.supports_paraphrase(draft.professional_summary, model_ids))):
             if draft.professional_summary != summary:
-                warnings.append("Professional summary rebuilt from scoped verified source sentences; model tone cannot be assessed from this replacement")
+                warnings.append(
+                    "Professional summary refocused on verified customer and application support."
+                    if underfocused else
+                    "Professional summary rebuilt from scoped verified source sentences; model tone cannot be assessed from this replacement"
+                )
             draft.professional_summary = summary
             draft.summary_source_fact_ids = summary_ids
             draft.summary_attestation = ''
@@ -335,9 +382,10 @@ class FactValidator:
 
         as_of = date.today()
 
-        def past_wording(text, owner_index):
+        def past_wording(text, owner_index, *, reviewed=False):
             return apply_past_tense_if_finished(
                 self._experience_wording(text), self.profile.experience[owner_index].end, as_of,
+                reviewed=reviewed,
             )
 
         clean_experience: list[ResumeExperience] = []
@@ -376,6 +424,11 @@ class FactValidator:
                         bullet.text = self._experience_wording(" ".join(entry.text for entry in entries))
                         reviewed_bullet = False
                 if reviewed_bullet:
+                    if job.workflow == 'job' and not preserve_skills:
+                        # The reviewed facts and their owner stay unchanged.
+                        # Carry forward the signature only after the limited
+                        # tense correction, never after substituting claims.
+                        bullet.text = past_wording(bullet.text, exp_index, reviewed=True)
                     accepted_bullet_attestations.append(sign_bullet(bullet, self.profile, self.review_key))
                 bullets.append(bullet)
             if exp_index is None or not bullets:
@@ -520,9 +573,10 @@ class FactValidator:
                         source_fact_ids=content_ids,
                     )
                 )
-        ranked_projects = self._rank_projects(clean_projects, job)
+        analytics_names = self._analytics_project_names(job) if not preserve_skills else set()
+        ranked_projects = self._rank_projects(clean_projects, job, analytics_names=analytics_names)
         if (not preserve_skills and job.workflow == 'job' and job.tailoring_level <= 0.5
-                and (focus := self._target(job)).has_specific_duties):
+                and ((focus := self._target(job)).has_specific_duties or customer_application_support(focus))):
             # A merely documented project isn't necessarily worth space in a
             # tightly tailored CV. Keep projects with contextual evidence, not
             # those sharing only a generic word such as "configuration".
@@ -531,7 +585,8 @@ class FactValidator:
             for entry in self.catalog.prompt_entries:
                 if entry.kind == 'project':
                     permitted_facts[entry.owner_name].append(entry)
-            ranked_projects = [p for p in ranked_projects if any(
+            ranked_projects = [p for p in ranked_projects if p.name in analytics_names
+                or any(
                 self.fact_priorities.get(e.source_id, 0)
                 or (focus.score(e.text) and focus.direct_terms(e.text))
                 for e in permitted_facts[p.name])
@@ -541,6 +596,20 @@ class FactValidator:
             draft.projects = ranked_projects[:3]
         else:
             draft.projects = ranked_projects[:2]
+        if (not preserve_skills and job.workflow == 'job' and job.tailoring_level <= 0.5
+                and (focus := self._target(job)).evidence_led):
+            from app.services.job_sections import extract_sections
+            from app.services.skill_relevance import calculate_skill_relevance
+
+            units, _ = extract_sections(job.relevance_text)
+            for project in draft.projects:
+                if len(project.technologies) > 5:
+                    project.technologies = sorted(
+                        project.technologies,
+                        key=lambda tech: (calculate_skill_relevance([tech], units),
+                                          bool(focus.direct_terms(tech)), focus.score(tech)),
+                        reverse=True,
+                    )[:5]
         thesis_in_projects = any("thesis" in p.name.casefold() for p in draft.projects)
 
         clean_education = []
@@ -693,6 +762,9 @@ class FactValidator:
         candidates = [(sentence, entry.source_id) for entry in ranked
                       for sentence in project_sentences(entry.text)]
         focus = self._target(job)
+        infrastructure = job.workflow == 'job' and job.tailoring_level <= .5 and focus.family in FAMILIES
+        if infrastructure:
+            candidates.sort(key=lambda pair: (project_relevance(pair[0]), focus.score(pair[0])), reverse=True)
         alternatives = [(sentence, source_id) for sentence, source_id in candidates
                         if not summary_contains_clause(summary, sentence)
                         or (focus.evidence_led and ':description:' in source_id
@@ -707,6 +779,16 @@ class FactValidator:
                         < len(other[0] + ' ' + item[0]) for other in alternatives):
                     alternatives.append(item)
             candidates = alternatives
+        if infrastructure and len(candidates) > 1:
+            lead, *remaining = candidates
+            lead_topics = groups(lead[0])
+
+            def redundant(pair):
+                topics = groups(pair[0])
+                return (len(topics & lead_topics) >= 2 and not topics - lead_topics
+                        and len(normalized_tokens(lead[0]) & normalized_tokens(pair[0])) >= 5)
+
+            candidates = [lead, *sorted(remaining, key=redundant)]
         selected = []
         selected_ids = []
         for sentence, source_id in candidates:
@@ -829,10 +911,14 @@ class FactValidator:
         # Prefer a documented scope/result within the same job theme without
         # allowing a number or generic metric to manufacture relevance.
         if focus.evidence_led and entry.kind == 'experience' and job.workflow == 'job':
+            from app.services.support_editorial import customer_application_support, support_duty_overlap
+
             direct = min(len(focus.direct_terms(entry.text)), 4)
+            editorial = (employment_relevance(entry.text) if focus.family in FAMILIES else
+                         support_duty_overlap(focus, entry.text) if customer_application_support(focus) else 0)
             if not priority and not direct:
-                return (0, 0, 0, specificity)
-            topical = (topical / 4) + direct
+                return (0, editorial / 4, 0, specificity)
+            topical = (topical / 4) + direct + editorial / 4
             topical += 1.0 if specificity >= 2 and (topical or lexical >= 2) else 0
         return (priority, topical, lexical, specificity)
 
@@ -888,7 +974,10 @@ class FactValidator:
         experience_score = max((narrative_score(e) for e in self.catalog.prompt_entries
                                 if e.kind == 'experience' and ':fact:' in e.source_id), default=0)
         employment_first = focus.professional_required
-        if project_score >= experience_score + 3 and not (employment_first and self.profile.experience):
+        if focus.family in FAMILIES and self.profile.experience and project_score > 0:
+            leading = ['summary', 'skills', 'experience', 'projects', 'education']
+            target = leading + [s for s in original if s not in leading]
+        elif project_score >= experience_score + 3 and not (employment_first and self.profile.experience):
             leading = ['summary', 'skills', 'projects']
             if focus.family == 'data_science' and self.profile.education:
                 leading.append('education')
@@ -960,15 +1049,39 @@ class FactValidator:
         focus = self._target(job).score(' '.join([source.description, *facts] if source else facts))
         return 100 * focus + 8 * tech_role_overlap + 4 * tech_job_overlap + 2 * fact_overlap
 
-    def _rank_projects(self, projects: list[ResumeProject], job: JobRequest) -> list[ResumeProject]:
+    def _analytics_project_names(self, job: JobRequest) -> set[str]:
+        from app.services.job_sections import extract_sections
+        from app.services.support_editorial import customer_application_support, relevant_analytics_project
+
+        focus = self._target(job)
+        if job.workflow != 'job' or job.tailoring_level > 0.5 or not customer_application_support(focus):
+            return set()
+        units, _ = extract_sections(job.relevance_text)
+        return {source.name for source in self.profile.projects if relevant_analytics_project(
+            focus, ' '.join([source.description, *source.facts, *source.technologies]), units,
+        )}
+
+    def _rank_projects(self, projects: list[ResumeProject], job: JobRequest, *,
+                       analytics_names: set[str] | None = None) -> list[ResumeProject]:
         profile_projects = {project.name.casefold(): project for project in self.profile.projects}
 
-        def score(project: ResumeProject) -> tuple[int, float, int]:
+        operational_target = (job.workflow == 'job' and job.tailoring_level <= .5
+                              and self._target(job).family in FAMILIES)
+        delivery_target = bool(re.search(r'\b(?:DevOps|SRE|Site Reliability Engineer)\b', job.role, re.I))
+
+        def score(project: ResumeProject) -> tuple[bool, int, int, float, int]:
             source = profile_projects.get(project.name.casefold())
             technologies = source.technologies if source else project.technologies
             relevance = self._project_relevance(project, job)
             evidence_priority = max((self.fact_priorities.get(i, 0) for i in project.source_fact_ids), default=0)
-            return relevance, evidence_priority, len(technologies)
+            operations = (project_relevance(' '.join([source.description, *source.facts]))
+                          if operational_target and source else 0)
+            # For delivery roles, deployment evidence precedes incidental topic
+            # overlap. For broader platform roles, one operational signal is
+            # only a tiebreaker; the ad may be primarily about data or tooling.
+            tier = operations if delivery_target else int(operations >= 2)
+            return (project.name in (analytics_names or ()), tier, relevance + operations,
+                    evidence_priority, len(technologies))
 
         ranked = sorted(projects, key=score, reverse=True)
         original = {p.name.casefold(): i for i, p in enumerate(self.profile.projects)}
