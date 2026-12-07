@@ -3,10 +3,25 @@
 {% set root = app_root_path|default('') %}
 {% macro token() %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endmacro %}
 {% macro options(pairs, selected) %}{% for key, label in pairs %}<option value="{{ key }}"{% if selected == key %} selected{% endif %}>{{ label }}</option>{% endfor %}{% endmacro %}
+{% macro choices(name, pairs, selected) %}
+  <div class="job-choice-list">
+  {% for value, label in pairs %}
+    <label><input type="checkbox" name="{{ name }}" value="{{ value }}" data-job-filter="{{ label }}"{% if value in selected %} checked{% endif %}> {{ label }}</label>
+  {% endfor %}
+  </div>
+{% endmacro %}
 {% macro offer_card(row, batch_id) %}
 {% set offer = row.offer %}
 <article class="card job-result">
-  <h3>{{ offer.title }}</h3>
+  <div class="job-result-header">
+    {% if batch_id %}
+    <label class="job-pick">
+      <input type="checkbox" name="offer_keys" value="{{ row.key }}" form="job-batch-form">
+      <span class="visually-hidden">Select {{ offer.title }} at {{ offer.company or 'undisclosed employer' }} for CV generation</span>
+    </label>
+    {% endif %}
+    <h3>{{ offer.title }}</h3>
+  </div>
   <p>{{ offer.company or 'Employer not disclosed' }} · {{ offer.locations|join(', ') or 'Location unknown' }} · {{ offer.work_modes|join(', ') or 'Work mode unknown' }}{% if offer.work_countries %} · Work country: {{ offer.work_countries|join(', ') }}{% endif %}</p>
   {% if offer.seniority or offer.employment_types %}<p>{{ offer.seniority or 'Level unknown' }} · {{ offer.employment_types|join(', ') or 'Contract unknown' }}</p>{% endif %}
   {% for salary in offer.salaries %}
@@ -61,43 +76,62 @@
 <p><a href="{{ root }}/job-search/providers">Job Providers settings</a></p>
 {% if job_error %}<p role="alert">{{ job_error }}</p>{% endif %}
 {% if not enabled %}<p role="status">No job providers are enabled. Existing saved offers are still available.</p>{% endif %}
-<form class="card" method="post" action="{{ root }}/job-search/search">{{ token() }}
+<form class="card job-search-form" method="post" action="{{ root }}/job-search/search#job-results-heading">{{ token() }}
   <div class="job-fields">
-    <label>Job title / keywords <input name="phrase" maxlength="160" value="{{ query.phrase }}"></label>
-    <label>Cities <input name="cities" maxlength="484" value="{{ query.cities|join(', ') if query.cities else '' }}" placeholder="Enter cities, separated by commas"></label>
-    <label>Radius (km) <input name="radius_km" type="number" min="0" max="300" list="job-radius-options" value="{{ query.radius_km if query.radius_km is not none else '' }}"></label>
+    <label>Job title / keywords <input name="phrase" data-job-filter="Keywords" maxlength="160" value="{{ query.phrase }}"></label>
+    <label>Cities <input name="cities" data-job-filter="Cities" maxlength="484" value="{{ query.cities|join(', ') if query.cities else '' }}" placeholder="Enter cities, separated by commas"></label>
+    <label>Radius (km) <input name="radius_km" data-job-filter="Radius (km)" type="number" min="0" max="300" list="job-radius-options" value="{{ query.radius_km if query.radius_km is not none else '' }}"></label>
     <datalist id="job-radius-options"><option value="25"><option value="50"><option value="100"></datalist>
     <label>Work country (ISO code)
-      <input name="work_country" maxlength="2" pattern="[A-Za-z]{2}" placeholder="Any country" value="{{ query.work_country }}">
+      <input name="work_country" data-job-filter="Work country" maxlength="2" pattern="[A-Za-z]{2}" placeholder="Any country" value="{{ query.work_country }}">
     </label>
-    <label>Experience level <select name="seniority"><option value="">Any</option>{{ options([('intern','Intern'),('junior','Junior'),('mid','Mid'),('senior','Senior'),('c_level','Executive')], query.seniority) }}</select></label>
-    <label>Employment type <select name="contract"><option value="">Any</option>{{ options([('employment','UoP'),('b2b','B2B'),('mandate','Mandate'),('internship','Internship')], query.contract) }}</select></label>
-    <label>Technologies (comma separated) <input name="technologies" maxlength="800" value="{{ query.technologies|join(', ') }}"></label>
-    <label>Monthly salary threshold (PLN) <input name="salary_min" type="number" min="0" max="1000000" value="{{ query.salary_min if query.salary_min is not none else '' }}"></label>
-    <label>Posted in the last N days <input name="posted_days" type="number" min="1" max="365" value="{{ query.posted_days or '' }}"></label>
+    <label>Employment type <select name="contract" data-job-filter="Employment type"><option value="">Any</option>{{ options([('employment','UoP'),('b2b','B2B'),('mandate','Mandate'),('internship','Internship')], query.contract) }}</select></label>
+    <label>Technologies (comma separated) <input name="technologies" data-job-filter="Technologies" maxlength="800" value="{{ query.technologies|join(', ') }}"></label>
+    <label>Monthly salary threshold (PLN) <input name="salary_min" data-job-filter="Salary threshold (PLN)" type="number" min="0" max="1000000" value="{{ query.salary_min if query.salary_min is not none else '' }}"></label>
+    <label>Posted in the last N days <input name="posted_days" data-job-filter="Posted within (days)" type="number" min="1" max="365" value="{{ query.posted_days or '' }}"></label>
     <label>Sort <select name="sort">{{ options([('match','Best match'),('newest','Newest'),('salary','Salary (nominal PLN/month)')], query.sort) }}</select></label>
   </div>
-  <fieldset><legend>Work modes (none selected means all)</legend>
-    {% for value, label in [('remote','Remote'),('hybrid','Hybrid'),('office','On-site')] %}
-    <label><input type="checkbox" name="work_modes" value="{{ value }}" {% if value in query.work_modes %}checked{% endif %}> {{ label }}</label>
-    {% endfor %}
+  <div data-job-quick-dates role="group" aria-label="Publication date shortcuts" hidden>
+    <div class="job-actions">
+      {% for days, label in [('1','Last 24 hours'),('7','Last 7 days'),('30','Last 30 days')] %}
+      <button type="button" class="secondary" data-job-days="{{ days }}" aria-pressed="false">{{ label }}</button>
+      {% endfor %}
+    </div>
+  </div>
+  <fieldset class="job-choice-group" aria-describedby="job-level-help"><legend>Experience level</legend>
+    <p class="muted" id="job-level-help">Select any combination. Leave all unchecked for any level.</p>
+    {{ choices('seniorities', [('intern','Intern'),('junior','Junior'),('mid','Mid'),('senior','Senior'),('c_level','Executive')], query.seniorities) }}
   </fieldset>
-  <label><input type="checkbox" name="remote_anywhere" value="true" {% if query.remote_anywhere %}checked{% endif %}> Include remote jobs regardless of location</label>
+  <fieldset class="job-choice-group" aria-describedby="job-mode-help"><legend>Work modes</legend>
+    <p class="muted" id="job-mode-help">Leave all unchecked for any work mode.</p>
+    {{ choices('work_modes', [('remote','Remote'),('hybrid','Hybrid'),('office','On-site')], query.work_modes) }}
+  </fieldset>
+  <label class="toggle-label"><input type="checkbox" name="remote_anywhere" value="true" {% if query.remote_anywhere %}checked{% endif %}> Include remote jobs regardless of location</label>
   <p class="muted">Remote still respects the work country. Radius is straight-line distance around each known Polish city. Unknown locations or work countries need verification.</p>
-  <fieldset><legend>Sources</legend>{% for id, name in providers.items() %}
-  <label><input type="checkbox" name="providers" value="{{ id }}" {% if id not in enabled %}disabled{% elif not query.providers or id in query.providers %}checked{% endif %}> {{ name }}{% if id not in enabled %} (disabled){% endif %}</label>
-  {% endfor %}</fieldset>
-  <label><input type="checkbox" name="hide_rejected" value="true" {% if query.hide_rejected %}checked{% endif %}> Hide rejected</label>
-  <label><input type="checkbox" name="new_only" value="true" {% if query.new_only %}checked{% endif %}> Only new to me</label>
+  <fieldset class="job-choice-group" aria-describedby="job-source-help"><legend>Sources</legend>
+    <p class="muted" id="job-source-help">Leave all unchecked to search every enabled source.</p>
+    <div class="job-choice-list">{% for id, name in providers.items() %}
+    <label><input type="checkbox" name="providers" value="{{ id }}" data-job-filter="{{ name }}" {% if id not in enabled %}disabled{% elif not query.providers or id in query.providers %}checked{% endif %}> {{ name }}{% if id not in enabled %} (disabled){% endif %}</label>
+    {% endfor %}</div>
+  </fieldset>
+  <label class="toggle-label"><input type="checkbox" name="hide_rejected" value="true" {% if query.hide_rejected %}checked{% endif %}> Hide rejected</label>
+  <label class="toggle-label"><input type="checkbox" name="new_only" value="true" data-job-filter="Only new to me" {% if query.new_only %}checked{% endif %}> Only new to me</label>
+  <section class="job-active-filters" aria-labelledby="job-filters-heading" hidden>
+    <h2 id="job-filters-heading">Filters for the next search</h2>
+    <ul class="job-filter-chips"></ul>
+  </section>
   <div class="job-actions">
     <button class="primary" type="submit" {% if not enabled %}disabled{% endif %}>Search jobs</button>
+    <a class="button secondary" href="{{ root }}/job-search">Reset to defaults</a>
     <label>Saved search name <input name="save_name" maxlength="80"></label>
     <button class="secondary" type="submit" name="action" value="save">Save search</button>
   </div>
 </form>
+<script src="{{ root }}/static/job_search.js?v={{ asset_version }}" defer></script>
 {% if batch %}
 <section aria-labelledby="job-results-heading">
   <h2 id="job-results-heading">Search results ({{ results|length }})</h2>
+  {% if results %}<p>Tick up to {{ max_selected_offers }} offers, then choose <strong>Generate selected CVs</strong> below.</p>{% endif %}
   <p class="muted">Screening uses verified skills and related roles. It is not an ATS score or hiring prediction. Providers may exclude unknown values when filtering; local filters retain and label unknown values.</p>
   {% for id, notice in batch.notices.items() %}<p role="status">{{ providers[id] }}: {{ notice }}</p>{% endfor %}
   {% for row in results if not row.geography_unverified %}{{ offer_card(row, batch_key) }}{% else %}<p>No results with confirmed location filters on this page.</p>{% endfor %}
@@ -106,8 +140,22 @@
   <p class="muted">These listings are not confirmed matches for your location settings. Check the original offer for eligibility.</p>
   {% for row in results if row.geography_unverified %}{{ offer_card(row, batch_key) }}{% endfor %}
   {% endif %}
-  {% if batch.cursors %}<form method="post" action="{{ root }}/job-search/search">{{ token() }}
+  {% if results %}
+  <form id="job-batch-form" class="card job-batch-form" method="post" action="{{ root }}/job-search/generate" data-max-selected="{{ max_selected_offers }}">
+    {{ token() }}
+    <input type="hidden" name="batch_key" value="{{ batch_key }}">
+    <h3>Generate CVs for selected offers</h3>
+    <p class="muted">Uses the default AI provider and ATS Classic template. Offers requiring a description or review will be flagged. No applications are sent.</p>
+    <div class="job-actions">
+      <button type="submit" class="primary">Generate selected CVs</button>
+      <button type="button" class="secondary" data-clear-selection hidden>Clear selection</button>
+      <span data-selection-count role="status"></span>
+    </div>
+  </form>
+  {% endif %}
+  {% if batch.cursors %}<form method="post" action="{{ root }}/job-search/search#job-results-heading">{{ token() }}
     <input type="hidden" name="previous_id" value="{{ batch_key }}"><button class="secondary" type="submit">Load next page</button>
+    {% if results %}<p class="muted">Loading more results clears the current selection.</p>{% endif %}
   </form>{% endif %}
 </section>
 {% endif %}

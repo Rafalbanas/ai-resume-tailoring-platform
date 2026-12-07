@@ -407,7 +407,7 @@ async def get_task_status(request: Request, task_id: str):
     task = request.app.state.task_manager.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    payload = task.model_dump(mode="json")
+    payload = task.model_dump(mode="json", exclude={"payload": {"job_search"}})
     payload["stage"] = ui_text(task.stage)
     payload["error"] = ui_text(task.error) if task.error else None
     payload['activity'] = await run_in_threadpool(queue_activity, request, task)
@@ -470,7 +470,7 @@ async def task_progress_view(request: Request, task_id: str):
     task = request.app.state.task_manager.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    if task.status == TaskStatus.COMPLETED and task.result and task.result.get("redirect_url"):
+    if task.status == TaskStatus.COMPLETED and task.result and task.result.get("redirect_url") and 'job_search' not in task.payload:
         return RedirectResponse(url=task.result["redirect_url"], status_code=303)
     from app.services.deployment_status import deployment_status
     deploy = await run_in_threadpool(deployment_status, request.app.state.deployment_data_dir)

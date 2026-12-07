@@ -145,7 +145,7 @@ def filter_offer(offer, query, now):
     checks = [
         ('work mode', query.work_modes, offer.work_modes, bool(eligible_modes)),
         ('work country', query.work_country, offer.work_countries, query.work_country in offer.work_countries),
-        ('seniority', query.seniority, offer.seniority, query.seniority == offer.seniority),
+        ('seniority', query.seniorities, offer.seniority, offer.seniority in query.seniorities),
         ('contract', query.contract, offer.employment_types, query.contract in offer.employment_types),
         ('technologies', query.technologies, offer.technologies,
          {t.casefold() for t in query.technologies} <= {t.casefold() for t in offer.technologies}),
@@ -382,6 +382,10 @@ class JobSearchService:
         return await self._lazy(('extract', url), extract)
 
     async def prepare(self, offer, extractor, max_chars, candidates=(), work_country=''):
+        values = await self.resolve_offer(offer, extractor, max_chars, candidates, work_country)
+        return self._cache(self.imports, values)
+
+    async def resolve_offer(self, offer, extractor, max_chars, candidates=(), work_country=''):
         if offer.is_expired:
             raise MCPError('Offer is no longer active.')
         original = self.enriched_offer(offer)
@@ -444,9 +448,7 @@ class JobSearchService:
         self.remember(self.enrichment, original.key, enriched)
         if offer.key != original.key:
             self.remember(self.enrichment, offer.key, merge_offers(offer, original))
-        return self._cache(self.imports, {'company': company or '', 'role': title,
-                                         'job_description': '' if manual_description else description,
-                                         'offer_manual_description': manual_description,
-                                         'job_url': original.source_url if manual_description else resolved_url,
-                                         'offer_valid_until': expiry.isoformat() if expiry else '',
-                                         'salary_range': salary})
+        return {'company': company or '', 'role': title, 'job_description': '' if manual_description else description,
+                'offer_manual_description': manual_description,
+                'job_url': original.source_url if manual_description else resolved_url,
+                'offer_valid_until': expiry.isoformat() if expiry else '', 'salary_range': salary}

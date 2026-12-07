@@ -246,8 +246,10 @@ class MCPJobProvider:
                 args['city'] = query.cities[0]
                 if query.radius_km:
                     args['radiusKm'] = query.radius_km
-            if query.seniority:
-                args['seniority'] = query.seniority
+            # The provider accepts only one level. For multiple choices keep
+            # the request broad and apply OR locally, without multiplying calls.
+            if len(query.seniorities) == 1:
+                args['seniority'] = query.seniorities[0]
             if query.contract:
                 args['contract'] = [{'employment': 'permanent'}.get(query.contract, query.contract)]
             if len(query.technologies) == 1:
@@ -268,8 +270,8 @@ class MCPJobProvider:
             if query.contract:
                 args['contractTypes'] = [{'employment': 'employment_contract', 'mandate': 'mandate_contract'}
                                          .get(query.contract, query.contract)]
-            if query.seniority:
-                args['seniority'] = [query.seniority]
+            if query.seniorities:
+                args['seniority'] = query.seniorities
             if query.posted_days in {1, 3, 7, 14, 30}:
                 args['postedWithin'] = '24h' if query.posted_days == 1 else f'{query.posted_days}d'
             data = await session.call(tools, 'search_jobs', {k: v for k, v in args.items() if k in props})

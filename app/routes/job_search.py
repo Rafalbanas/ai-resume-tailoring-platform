@@ -1,19 +1,23 @@
 import hashlib
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import urldefrag
 from uuid import uuid4
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from pydantic import ValidationError
+from pydantic import HttpUrl, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from app.models.job_search import JobOffer, JobSearchQuery, JobState, ProviderID, WorkMode
+from app.models.batch import BatchRequest
+from app.models.job_search import JobOffer, JobSearchQuery, JobState, ProviderID, Seniority, WorkMode
+from app.routes.batches import enqueue_batch
 from app.routes.web import context, guard
 from app.services.job_mcp import MCPError
 from app.services.job_search import PROVIDER_NAMES, filter_offer, identities, screening
 
 router = APIRouter()
+MAX_SELECTED_OFFERS = 10
 
 
 def _state(request):
@@ -111,7 +115,7 @@ def _view(request, state, *, query=None, rows=(), key='', batch=None, error=None
     return state.templates.TemplateResponse(request=request, name='job_search.html', context=context(
         request, providers=PROVIDER_NAMES, enabled=service.providers, config_errors=service.config_errors,
         query=query or JobSearchQuery(), results=rows, batch_key=key, batch=batch, job_error=error,
-        searches=data['searches'], saved=saved,
+        searches=data['searches'], saved=saved, max_selected_offers=MAX_SELECTED_OFFERS,
     ))
 
 
@@ -132,6 +136,7 @@ async def search_page(
     remote_anywhere: Annotated[bool, Form()] = False,
     work_country: Annotated[str, Form(max_length=2)] = '',
     seniority: Annotated[str, Form()] = '',
+    seniorities: Annotated[list[Seniority] | None, Form(max_length=5)] = None,
     contract: Annotated[str, Form()] = '',
     salary_min: Annotated[str, Form(max_length=7)] = '',
     technologies: Annotated[str, Form(max_length=800)] = '',
@@ -162,7 +167,8 @@ async def search_page(
             query = JobSearchQuery(phrase=phrase.strip(), cities=[c.strip() for c in (cities or city).split(',') if c.strip()],
                                    radius_km=radius_km, work_modes=work_modes or ([work_mode] if work_mode else []),
                                    remote_anywhere=remote_anywhere, work_country=work_country.upper(),
-                                   seniority=seniority or None, contract=contract or None, salary_min=salary_min or None,
+                                   seniorities=seniorities if seniorities is not None else ([seniority] if seniority else []),
+                                   contract=contract or None, salary_min=salary_min or None,
                                    technologies=[v.strip() for v in technologies.split(',') if v.strip()],
                                    posted_days=posted_days or None, providers=providers or [], sort=sort,
                                    hide_rejected=hide_rejected, new_only=new_only)
@@ -205,6 +211,44 @@ async def select_offer(request: Request, offer_key: Annotated[str, Form(max_leng
         rows = await run_in_threadpool(_rows, state, batch) if batch else ()
         return _view(request, state, rows=rows, key=batch_key, batch=batch, query=batch.query if batch else None, error=str(exc))
     return RedirectResponse(f'{request.scope.get("root_path", "")}/?from_offer={key}', status_code=303)
+
+
+@router.post('/job-search/generate')
+async def generate_selected(request: Request, csrf_token: Annotated[str, Form()],
+                            batch_key: Annotated[str, Form(min_length=32, max_length=32)],
+                            offer_keys: Annotated[list[str] | None, Form(max_length=MAX_SELECTED_OFFERS)] = None):
+    state = _state(request)
+    batch = _batch(state, batch_key)
+    rows = await run_in_threadpool(_rows, state, batch)
+    keys = sorted(set(offer_keys or ()))
+    visible = {row['key'] for row in rows}
+
+    def selection_error(message):
+        response = _view(request, state, rows=rows, key=batch_key, batch=batch, query=batch.query, error=message)
+        response.status_code = 422
+        return response
+
+    if not keys:
+        return selection_error('Select at least one offer to generate CVs.')
+    if not set(keys) <= visible:
+        return selection_error('Some selected offers are no longer available. Review the results and select again.')
+
+    # Resolve IDs from this account's actual results, never from client URLs.
+    # Snapshot offers so queued work survives expiry of the in-memory search batch.
+    offers = {}
+    try:
+        for key in keys:
+            offer = batch.offers[key]
+            url = str(HttpUrl(urldefrag(offer.source_url).url))
+            offers.setdefault(url, offer.model_dump(mode='json'))
+        spec = BatchRequest(urls=list(offers))
+    except ValueError:
+        return selection_error('A selected offer has an invalid source URL.')
+
+    client_key = 'job-search:' + hashlib.sha256(f'{batch_key}:{",".join(keys)}'.encode()).hexdigest()
+    task = enqueue_batch(request, spec, csrf_token, client_key,
+                         job_search={'offers': offers, 'work_country': batch.query.work_country})
+    return RedirectResponse(f'{request.scope.get("root_path", "")}/tasks/{task.task_id}/view', status_code=303)
 
 
 @router.post('/job-search/job/save')

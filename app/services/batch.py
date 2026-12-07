@@ -8,8 +8,10 @@ from fastapi import HTTPException
 
 from app.models.batch import BatchRequest
 from app.models.job import JobRequest
+from app.models.job_search import JobOffer
 from app.services.ai_provider import AIProviderError, DailyAIBudgetExceeded
 from app.services.draft_export import export_draft
+from app.services.job_mcp import MCPError
 from app.services.ollama_analysis import OllamaAnalysisError
 from app.services.task_manager import TaskKind, TaskRecord, TaskStatus
 
@@ -20,13 +22,37 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+async def _load_job_fields(state, url, search):
+    if search is not None:
+        # Use the same full-description recovery and country/expiry checks
+        # as the single-offer handoff, without a temporary import-cache key.
+        offer = JobOffer.model_validate(search['offers'][url])
+        try:
+            values = await state.job_search.resolve_offer(
+                offer, state.job_extractor, state.settings.max_job_description_chars, work_country=search['work_country'])
+        except MCPError as exc:
+            return {}, exc
+        if values.pop('offer_manual_description'):
+            return values, 'A complete job description could not be recovered. Open the offer and paste it into New match.'
+        values['company'] = values['company'] or 'Unknown company'
+        return values, None
+    extracted = await state.job_extractor.extract(url)
+    expiry = extracted.offer_valid_until.isoformat() if extracted.offer_valid_until else None
+    if extracted.extraction_method == 'manual_required':
+        return {'offer_valid_until': expiry}, extracted.failure_reason or 'description_unavailable'
+    return {'company': extracted.company or 'Unknown company', 'role': extracted.role or 'Job offer',
+            'job_url': url, 'job_description': extracted.job_description, 'offer_valid_until': expiry}, None
+
+
 async def run_batch(manager, task, state):
     spec = BatchRequest.model_validate(task.payload['batch'])
+    search = task.payload.get('job_search')
+    redirect_url = f'/tasks/{task.task_id}/view' if search is not None else '/history'
     items = [{'url': url, 'status': 'queued'} for url in spec.urls]
 
     def persist():
         current = manager.get_task(task.task_id) or task
-        current.result = {'items': items, 'history_url': '/history', 'redirect_url': '/history'}
+        current.result = {'items': items, 'history_url': '/history', 'redirect_url': redirect_url}
         manager._save_task(current)
 
     persist()
@@ -40,19 +66,19 @@ async def run_batch(manager, task, state):
         try:
             async with asyncio.timeout(manager.budget_seconds):
                 state.resource_budget.check_disk()
-                extracted = await state.job_extractor.extract(item['url'])
+                fields, import_error = await _load_job_fields(state, item['url'], search)
                 if manager.batch_cancel_requested(task.task_id):
                     item.update(status='cancelled', error_code='batch_cancelled',
                                 error='Not analyzed: batch cancellation requested during offer extraction.')
                     break
-                item['offer_valid_until'] = extracted.offer_valid_until.isoformat() if extracted.offer_valid_until else None
-                if extracted.extraction_method == 'manual_required':
-                    item.update(status='manual_required', error=extracted.failure_reason or 'description_unavailable')
+                item['offer_valid_until'] = fields.get('offer_valid_until') or None
+                if import_error is not None:
+                    # Offers blocked by expiry or country checks should not
+                    # prompt the user to bypass the check by pasting text.
+                    item.update(status='failed' if isinstance(import_error, MCPError) else 'manual_required',
+                                error=str(import_error))
                     continue
-                job = JobRequest(company=extracted.company or 'Unknown company', role=extracted.role or 'Job offer',
-                                 job_url=item['url'], job_description=extracted.job_description,
-                                 offer_valid_until=extracted.offer_valid_until,
-                                 tailoring_level=spec.tailoring_level)
+                job = JobRequest(**fields, tailoring_level=spec.tailoring_level)
                 child = TaskRecord(task_id=uuid4().hex, kind=TaskKind.TAILOR,
                     idempotency_key=f'batch:{task.task_id}:{index}', status=TaskStatus.RUNNING,
                     created_at=now(), started_at=now(), keep_history=True,
@@ -141,7 +167,7 @@ async def run_batch(manager, task, state):
             if pending['status'] == 'queued':
                 pending.update(status='cancelled', error_code='batch_cancelled',
                                error='Not started: batch cancelled by request.')
-        current.result = {'items': items, 'history_url': '/history', 'redirect_url': '/history'}
+        current.result = {'items': items, 'history_url': '/history', 'redirect_url': redirect_url}
     current.status = TaskStatus.CANCELLED if cancelled else TaskStatus.COMPLETED
     current.stage = ('Batch cancelled — saved results kept' if cancelled
                      else 'Batch finished — inspect individual offer results')

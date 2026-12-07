@@ -9,7 +9,7 @@ from starlette.testclient import TestClient
 import app.main as main
 from app.models.job import JobExtraction
 from app.models.job_search import JobSearchQuery
-from app.services.job_mcp import BEZ_PRIVATE, BEZ_PUBLIC, MCPError
+from app.services.job_mcp import BEZ_PRIVATE, BEZ_PUBLIC, ELDORADO, MCPError
 from app.services.job_providers import MCPJobProvider, ProviderCapabilities, ProviderPage, normalize
 from app.services.job_search import JobSearchService, deduplicate, filter_offer, matching_cross_post
 from app.services.task_manager import TaskManager, TaskStatus
@@ -46,6 +46,43 @@ def test_normalization_keeps_contract_salary_basis_and_unknowns():
     query = JobSearchQuery(salary_min=10000, contract='employment')
     assert filter_offer(data, query, datetime.now(UTC)) is None
     assert 'monthly salary' in filter_offer(offer(), query, datetime.now(UTC))
+
+
+def test_seniorities_are_or_filters_and_legacy_queries_still_work():
+    query = JobSearchQuery(seniorities=['mid', 'junior', 'junior'], work_country='')
+    now = datetime.now(UTC)
+    assert query.seniorities == ['junior', 'mid']
+    assert filter_offer(offer(seniority='junior'), query, now) == []
+    assert filter_offer(offer(seniority='mid'), query, now) == []
+    assert filter_offer(offer(seniority='senior'), query, now) is None
+    assert filter_offer(offer(), query, now) == ['seniority']
+    assert JobSearchQuery.model_validate({'seniority': 'senior'}).seniorities == ['senior']
+    assert JobSearchQuery.model_validate({'seniority': 'senior', 'seniorities': []}).seniorities == []
+
+
+@pytest.mark.parametrize(('levels', 'bez_value', 'eld_value'), [
+    ([], None, None),
+    (['junior'], 'junior', ['junior']),
+    (['junior', 'mid'], None, ['junior', 'mid']),
+])
+async def test_providers_receive_supported_seniority_shapes(levels, bez_value, eld_value):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    tools = {'search_jobs': {'inputSchema': {'properties': dict.fromkeys(
+        ['query', 'phrase', 'seniority', 'useMyProfile'])}, 'annotations': {'readOnlyHint': True}}}
+    call = AsyncMock(return_value={'items': [], 'jobs': []})
+
+    @asynccontextmanager
+    async def connect():
+        yield SimpleNamespace(tools=AsyncMock(return_value=tools), call=call)
+
+    for pid, url, expected in [('bezrobocie', BEZ_PUBLIC, bez_value), ('eldorado', ELDORADO, eld_value)]:
+        adapter = MCPJobProvider(pid, SimpleNamespace(url=url, connect=connect))
+        await adapter.search(JobSearchQuery(seniorities=levels))
+        args = call.await_args.args[-1]
+        assert ('seniority' in args) == (expected is not None)
+        assert args.get('seniority') == expected
 
 
 def test_deduplicates_cross_links_without_losing_source_urls():
@@ -306,8 +343,77 @@ def test_search_ui_saved_states_and_export_use_existing_pipeline(monkeypatch):
         saved = client.post('/job-search/job/save', data=csrf | keys | {'status': 'rejected'})
         assert saved.status_code == 200
         saved_search = client.post('/job-search/search', data=csrf | {'action': 'save', 'phrase': 'Junior DevOps Engineer',
+                                   'seniorities': ['junior', 'mid'],
                                    'hide_rejected': True, 'providers': 'bezrobocie'})
         saved_id = BeautifulSoup(saved_search.text, 'html.parser').select_one('input[name=saved_id]')['value']
         rerun = client.post('/job-search/search', data=csrf | {'saved_id': saved_id})
         assert 'Search results (0)' in rerun.text and 'Synthetic Lab' in rerun.text  # in saved offers only
         assert bez.search.await_args.args[0].phrase == 'Junior DevOps Engineer'
+        assert bez.search.await_args.args[0].seniorities == ['junior', 'mid']
+        assert len(BeautifulSoup(rerun.text, 'html.parser').select('input[name=seniorities][checked]')) == 2
+
+
+def test_search_selection_queues_only_visible_offers_and_reuses_import_and_export(monkeypatch):
+    monkeypatch.setattr(TaskManager, 'start_worker', lambda *args: None)
+    exporter = AsyncMock(return_value='synthetic-export')
+    monkeypatch.setattr('app.services.batch.export_draft', exporter)
+    app = main.create_app(main.get_settings())
+    with TestClient(app) as client:
+        login(client)
+        csrf = {'csrf_token': client.cookies.get('csrf_token')}
+        app.state.job_search.providers['bezrobocie'] = bez = provider()
+        good = offer(seniority='junior')
+        missing = offer(id='missing', detailUrl='https://bezrobocie.co/oferta/missing',
+                        title='Offer without description', seniority='mid')
+        ineligible = offer(id='ineligible', detailUrl='https://bezrobocie.co/oferta/ineligible',
+                           title='Offer restricted to Germany', seniority='mid')
+        excluded = offer(id='excluded', detailUrl='https://bezrobocie.co/oferta/excluded', seniority='senior')
+        bez.search.return_value = ProviderPage([good, missing, ineligible, excluded])
+        bez.details.side_effect = lambda candidate: candidate.model_copy(
+            update={'description': None if candidate.key == missing.key else DESCRIPTION,
+                    'work_countries': ['DE'] if candidate.key == ineligible.key else ['PL']})
+        app.state.job_extractor.extract = AsyncMock(
+            side_effect=lambda url: JobExtraction(source=url, extraction_method='manual_required'))
+        found = client.post('/job-search/search', data=csrf | {'seniorities': ['junior', 'mid'], 'work_country': 'PL'})
+        soup = BeautifulSoup(found.text, 'html.parser')
+        batch_id = soup.select_one('#job-batch-form [name=batch_key]')['value']
+        keys = [field['value'] for field in soup.select('[name=offer_keys][form=job-batch-form]')]
+        assert len(keys) == 3
+        excluded_key = next(k for k, v in app.state.job_search.batches[batch_id][1].offers.items() if v.key == excluded.key)
+        path = '/job-search/generate'
+        data = csrf | {'batch_key': batch_id}
+        assert client.post(path, data={'batch_key': batch_id, 'offer_keys': keys}).status_code == 403
+        assert client.post(path, data=data).status_code == 422
+        assert client.post(path, data=data | {'offer_keys': keys * 4}).status_code == 422
+        assert client.post(path, data=data | {'offer_keys': [keys[0], excluded_key]}).status_code == 422
+        manager = app.state.task_manager
+        assert not manager.activity_for()['queued_tasks']
+        created = client.post(path, data=data | {'offer_keys': keys}, follow_redirects=False)
+        assert created.status_code == 303, created.text
+        view = created.headers['location']
+        repeat = client.post(path, data=data | {'offer_keys': keys[::-1]}, follow_redirects=False)
+        assert repeat.headers['location'] == view
+        task = manager.get_task(view.split('/')[-2])
+        assert set(task.payload['batch']['urls']) == {good.source_url, missing.source_url, ineligible.source_url}
+        assert task.payload['batch']['allow_fallback'] is False
+        bez.details.assert_not_awaited()
+        app.state.job_search.batches.clear()  # No dependency on an in-memory search after admission.
+        task.status = TaskStatus.RUNNING
+        task.started_at = task.created_at
+        manager._save_task(task)
+        asyncio.run(manager._execute_task(task, app.state))
+        done = manager.get_task(task.task_id)
+        assert done.status == TaskStatus.COMPLETED
+        items = {item['url']: item for item in done.result['items']}
+        assert items[good.source_url]['status'] == 'completed'
+        assert items[missing.source_url]['status'] == 'manual_required'
+        assert items[ineligible.source_url]['status'] == 'failed'
+        assert 'selected work country' in items[ineligible.source_url]['error']
+        job, _ = app.state.storage.load_draft(items[good.source_url]['draft_id'])
+        assert job.job_description == DESCRIPTION
+        assert items[missing.source_url].get('draft_id') is None
+        exporter.assert_awaited_once()
+        assert exporter.await_args.kwargs['require_reliable_analysis']
+        results = client.get(view, follow_redirects=False)
+        assert results.status_code == 200 and 'Results for selected offers' in results.text
+        assert 'Download PDF' in results.text and 'Could not import automatically' in results.text
