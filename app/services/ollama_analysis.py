@@ -422,8 +422,8 @@ class AnalysisInventory:
                 row['properties']['n'] = {'type': 'string', 'enum': [label]}
                 row['properties']['s'] = {'type': 'string', 'enum': ['missing']}
                 row['properties']['why'] = {'type': 'string', 'enum': [AVAILABILITY_REASON]}
-                for field in ('f', 'c'):
-                    row['properties'][field]['maxItems'] = 0
+                for evidence_field in ('f', 'c'):
+                    row['properties'][evidence_field]['maxItems'] = 0
                 definitions[availability_kind] = row
                 kind = availability_kind
             elif assessable and len(passage['text']) <= 120 and re.search(r'\b(?:IT support|ticketing systems?|support tickets?)\b', passage['text'], re.I):
