@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Match report · CV Tailor{% endblock %}
 {% block content %}
+{% include '_recruitment_notice.html' %}
+{% if editorial_warnings %}<details class="card"><summary>CV verification and editorial review</summary><ul>{% for warning in editorial_warnings|unique %}<li>{{ warning }}</li>{% endfor %}</ul></details>{% endif %}
 {% if request.query_params.get('export_busy') %}<div class="alert" role="alert">Several document exports are already waiting. Your draft is saved. Please try exporting again shortly.</div>{% endif %}
 <div class="report-head">
   <div>
@@ -62,18 +64,44 @@
 <h2>Role alignment — documented experience</h2><p>{{ analysis.role_alignment_summary }}</p></section>{% endif %}
 {% if analysis.requirements and analysis.requirement_counts %}{% set optional_count = analysis.requirements|selectattr("priority", "equalto", "nice_to_have")|list|length %}<p>{{ analysis.requirement_counts.mandatory }} mandatory · {{ analysis.requirement_counts.preferred - optional_count }} preferred · {{ optional_count }} optional · {{ analysis.requirements|length }} assessed requirements</p>{% endif %}
 {% if analysis.scoring_counts %}<p class="muted">{{ analysis.scoring_counts.mandatory_groups }} distinct mandatory conditions used in scoring. Equivalent requirements share one weight; all source rows remain available below. Portal tags have unspecified employer priority.</p>{% endif %}
+{% if analysis.source_coverage %}
+<section class="card">
+  <h2>Qualification coverage</h2>
+  <p>{{ analysis.source_coverage.assessed }} of {{ analysis.source_coverage.total }} identified qualification passages assessed, including alternatives. Coverage does not mean a confirmed match.</p>
+  {% if analysis.unassessed_source_passages %}
+  <details open><summary>Source passages requiring review</summary><ul>
+    {% for quote in analysis.unassessed_source_passages|unique %}<li>{{ quote }}</li>{% endfor %}
+  </ul></details>
+  {% endif %}
+</section>
+{% endif %}
+{% set conditions = analysis.source_context|selectattr('category', 'equalto', 'employment')|list %}
+{% if analysis.confirmation_required or conditions %}
+<section class="card">
+  <h2>Employment conditions</h2>
+  {% if analysis.confirmation_required %}
+  <h3>Requires user confirmation</h3>
+  <p>These are personal decisions, not missing skills. They do not affect the qualification score.</p>
+  <ul>{% for quote in analysis.confirmation_required %}<li>{{ quote }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% for item in conditions if item.source_quote not in analysis.confirmation_required %}<p>{{ item.source_quote }}</p>{% endfor %}
+</section>
+{% endif %}
 {% if analysis.requirements or analysis.strong_matches or analysis.partial_matches or analysis.missing_requirements %}
 <div class="match-grid">
   <section class="card">
     <h2><span class="dot good"></span>Confirmed</h2>
     <div class="chips">
       {% for item in analysis.strong_matches %}
-        <span class="chip-item">
+        <div class="chip-item">
           <strong>{{ item }}</strong>
           {% if analysis.match_evidence.get(item) %}
-            <small class="evidence-note">Confirmed · {{ analysis.match_evidence[item]|join(', ') }}</small>
+            <small class="evidence-note">Confirmed · {{ analysis.match_evidence[item][:3]|join(', ') }}</small>
+            {% if analysis.match_evidence[item]|length > 3 %}
+            <details><summary>Show {{ analysis.match_evidence[item]|length - 3 }} more</summary>{{ analysis.match_evidence[item][3:]|join('; ') }}</details>
+            {% endif %}
           {% endif %}
-        </span>
+        </div>
       {% else %}
         <em>No directly confirmed matches</em>
       {% endfor %}
@@ -83,12 +111,15 @@
     <h2><span class="dot partial"></span>Partial matches</h2>
     <div class="chips">
       {% for item in analysis.partial_matches %}
-        <span class="chip-item">
+        <div class="chip-item">
           <strong>{{ item }}</strong>
           {% if analysis.match_evidence.get(item) %}
-            <small class="evidence-note">Partial match · {{ analysis.match_evidence[item]|join(', ') }}</small>
+            <small class="evidence-note">Partial match · {{ analysis.match_evidence[item][:3]|join(', ') }}</small>
+            {% if analysis.match_evidence[item]|length > 3 %}
+            <details><summary>Show {{ analysis.match_evidence[item]|length - 3 }} more</summary>{{ analysis.match_evidence[item][3:]|join('; ') }}</details>
+            {% endif %}
           {% endif %}
-        </span>
+        </div>
       {% else %}
         <em>No partial matches</em>
       {% endfor %}
@@ -132,6 +163,7 @@
         <strong>{{ req.name }}</strong>
       </div>
       {% if req.classification_basis %}<small>{{ req.classification_basis }}</small>{% endif %}
+      {% if req.minimum_required %}<p><strong>At least {{ req.minimum_required }} of {{ req.components|length }} required</strong></p>{% endif %}
       {% if req.required_level %}<p class="muted">Required level: {{ req.required_level }}</p>{% endif %}
       {% if req.required_years is not none %}<p class="muted">Required minimum experience: {{ req.required_years }} years. {% if req.observed_years is not none %}Documented relevant employment: {{ req.observed_years }} years.{% endif %}</p>{% endif %}
       {% if req.alternatives %}<small>{{ req.operator|upper }} alternatives: {{ req.alternatives|join('; ') }}</small>{% endif %}
@@ -143,10 +175,24 @@
         {% for quote in req.source_quotes|default([req.source_quote], true) %}<small><em>“{{ quote }}”</em></small>{% endfor %}
       </div>
       {% endif %}
-      {% if req.components %}<p>{{ {'all':'AND — every component must be confirmed.', 'any':'OR — one applicable alternative suffices; examples are not cumulative.', 'ambiguous':'Combined condition — confirm the source logic.'}.get(req.operator, 'Component results') }}</p><ul class="requirement-components">{% for component in req.components %}<li><strong>{{ component.name }}</strong> — {{ {'strong':'Confirmed', 'partial':'Partial match', 'missing':'Not confirmed', 'absent':'Confirmed gap'}.get(component.status, component.status) }}<p>{{ component.reason }}</p>{% for source in component.evidence_sources %}<small>{{ source.owner or source.type }}: {{ source.fact }}</small>{% endfor %}</li>{% endfor %}</ul>{% endif %}
+      {% if req.components %}
+      <p>{{ {'all':'AND — every component must be confirmed.', 'any':'OR — one applicable alternative suffices; examples are not cumulative.', 'ambiguous':'Combined condition — confirm the source logic.'}.get(req.operator, 'Component results') }}</p>
+      <ul class="requirement-components">
+        {% for component in req.components %}
+        <li><strong>{{ component.name }}</strong> — {{ {'strong':'Confirmed', 'partial':'Partial match', 'missing':'Not confirmed', 'absent':'Confirmed gap'}.get(component.status, component.status) }}
+          <p>{{ component.reason }}</p>
+          {% if component.evidence_sources %}<details><summary>Evidence sources ({{ component.evidence_sources|length }})</summary>
+            {% for source in component.evidence_sources %}<p>{{ source.owner or source.type }}: {{ source.fact }}</p>{% endfor %}
+          </details>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
       {% if req.evidence %}
       <div class="req-evidence">
-        <small><strong>Profile evidence:</strong> {{ req.evidence|join('; ') }}</small>
+        {% set evidence = analysis.match_evidence.get(req.name, req.evidence) %}
+        <small><strong>Profile evidence:</strong> {{ evidence[:3]|join('; ') }}</small>
+        {% if evidence|length > 3 %}<details><summary>Show {{ evidence|length - 3 }} more</summary>{{ evidence[3:]|join('; ') }}</details>{% endif %}
       </div>
       {% endif %}
       {% if req.evidence_sources %}<details><summary>Evidence sources</summary>{% for source in req.evidence_sources %}<p><strong>{{ source.owner or source.type }}</strong>: {{ source.fact }}<br><small>{{ source.source_id }}</small></p>{% endfor %}</details>{% endif %}
@@ -162,13 +208,14 @@
 {% endif %}
 {% if request.query_params.get('evidence_saved') %}<p class="alert">Evidence saved for future analyses. This saved report keeps its original assessment; run a new analysis to use the new facts.</p>{% endif %}
 {% if evidence_questions %}<section class="card"><h2>Complete missing profile evidence</h2><p>Answer only where you have actual knowledge or experience. Saved answers are available in future analyses and do not automatically enter your CV.</p>
-{% for question in evidence_questions %}<details><summary>{{ question.name }}</summary><p>{{ question.question }}</p><small>Job source: {{ question.source_quote }}</small>
+{% for question in evidence_questions %}<details><summary>{{ question.name }}</summary><p>{{ question.question }}</p>{% if question.owner %}<small>Save a complete sentence for this {{ question.kind }} only.</small>{% else %}<small>Job source: {{ question.source_quote }}</small>{% endif %}
 <form action="{{ app_root_path|default('') }}/analysis/{{ draft_id }}/evidence" method="post">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="question_id" value="{{ question.id }}">
+{% if question.owner %}<input type="hidden" name="answer" value="confirm"><input type="hidden" name="scope" value="practical"><input type="hidden" name="experience_context" value="{{ 'employment' if question.kind == 'experience' else 'project' }}">{% else %}
 <label>Answer<select name="answer" required><option value="confirm">I have knowledge or experience</option><option value="deny">I do not have this knowledge or experience</option></select></label>
 <label>Scope<select name="scope" required><option value="theoretical">Theoretical knowledge</option><option value="practical">Practical use</option><option value="professional">Professional practice</option></select></label>
 <label>Context<select name="experience_context" required><option value="education">Education or training</option><option value="project">Project</option><option value="employment">Employment</option><option value="personal">Personal learning or use</option></select></label>
-<label>What did you actually do or learn? Include limits.<textarea name="details" minlength="10" maxlength="500" required></textarea></label>
+{% endif %}<label>What did you actually do or learn? Include limits.<textarea name="details" minlength="10" maxlength="500" required></textarea></label>
 <label><input type="checkbox" name="save_consent" required> I confirm this information and agree to save it in my profile.</label><button type="submit">Save confirmed answer</button></form></details>{% endfor %}</section>{% endif %}
 {% if analysis.profile_clarifications %}<details class="card"><summary>Profile details worth confirming ({{ analysis.profile_clarifications|length }})</summary><ul>{% for item in analysis.profile_clarifications %}<li>{{ item }}</li>{% endfor %}</ul></details>{% endif %}
 
@@ -193,7 +240,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% if not analysis.is_reliable %}<p class="alert" role="alert">The match report still requires review. You can export this CV after reviewing its content and completing any summary confirmation below.</p>{% endif %}
     {% if summary_review %}{% include '_summary_review.html' %}{% endif %}
-    <label>Resume layout<select name="template_name"><option value="ats_classic">ATS Classic</option><option value="modern_sidebar">Modern Sidebar</option></select></label>
+    <label>Resume layout<select name="template_name"><option value="modern_sidebar">Modern Sidebar</option><option value="ats_classic">ATS Friendly (ATS Classic)</option></select></label>
     <button class="primary" type="submit">Export this draft as PDF / DOCX</button>
   </form>
 </div>

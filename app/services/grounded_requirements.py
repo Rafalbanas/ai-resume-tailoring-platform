@@ -210,6 +210,11 @@ def validate_grounded(validator, candidate, job_text, *, semantic=False):
         semantic_key,
     )
     units, sections = extract_sections(job_text)
+    from app.services.job_sections import PERSONAL_CONDITION
+    from app.services.qualification_groups import QUALIFICATIONS, combine_thresholds, ranked_evidence
+    parsed_units = units
+    result.confirmation_required = list(dict.fromkeys(
+        u.quote for u in units if u.category == 'employment' and PERSONAL_CONDITION.search(u.quote)))
     from app.services.source_dispositions import known_source_context
     literal_context_quotes = {clean_source_line(unit.quote) for unit in units
                               if known_source_context({'text': unit.quote, 'hints': [unit.category]})}
@@ -218,6 +223,7 @@ def validate_grounded(validator, candidate, job_text, *, semantic=False):
     portal_units = [u for u in units if u.category == 'competency']
     portal_quotes = {clean_source_line(q) for u in portal_units for q in [u.quote, *u.supporting_quotes]}
     semantic_source = False
+    recovered_quotes = set()
     source_issues = []
     # A normalized parser-backed report already contains derived context/duties.
     # Do not reinterpret those fields as a complete model disposition map on
@@ -228,6 +234,29 @@ def validate_grounded(validator, candidate, job_text, *, semantic=False):
         model_units, source_issues = model_source_units(candidate, job_text)
         if model_units is not None:
             units = [u for u in model_units if clean_source_line(u.quote) not in portal_quotes] + portal_units
+            # A context label alone is not evidence that a qualification was evaluated.
+            from app.services.ollama_analysis import needs_responsibility
+            from app.services.source_scope import AVAILABILITY
+            for u in parsed_units:
+                if u.category not in QUALIFICATIONS | {'responsibility', 'employment'}:
+                    continue
+                matches = [v for v in units if clean_source_line(v.quote) == clean_source_line(u.quote)]
+                if u.category == 'employment':
+                    for v in matches:
+                        if v.category == 'context':
+                            v.category, v.section = 'employment', u.section
+                    if not matches:
+                        units.append(u)
+                elif not matches or all(v.category == 'context' for v in matches):
+                    if (clean_source_line(u.quote) in literal_context_quotes or AVAILABILITY.search(u.quote)
+                            or u.category == 'responsibility' and not needs_responsibility(
+                                {'text': u.quote, 'hints': ['responsibility']})):
+                        continue
+                    units.append(u)
+                    recovered_quotes.add(clean_source_line(u.quote))
+                    validator._classification_corrections.append(
+                        'Recovered from source for independent assessment: ' + u.quote)
+            units = [u for u in units if u.category != 'context' or clean_source_line(u.quote) not in recovered_quotes]
             sections = []
             semantic_source = True
     source = [(u.name, RequirementPriority(u.category)) for u in units
@@ -293,19 +322,21 @@ def validate_grounded(validator, candidate, job_text, *, semantic=False):
             current = getattr(result, field)
             for passage in getattr(candidate, field):
                 quote = passage.get('source_quote', '')
-                if clean_source_line(quote) in portal_quotes:
+                if clean_source_line(quote) in portal_quotes | recovered_quotes:
                     continue
                 if quote and quote in job_text and not any(p.get('source_quote') == quote for p in current):
                     current.append(passage)
     # Location outside the requirement section is still a real constraint.
-    job_lines = job_text.splitlines()
+    from app.services.job_sections import normalize_source_layout
+    job_lines = normalize_source_layout(job_text).splitlines()
     for index, raw in enumerate(job_lines):
         if clean_source_line(raw) in literal_context_quotes:
             # Employer descriptions and offered flexible work are not personal
             # availability prerequisites just because they mention an office.
             continue
         if any(u.category in {"responsibility", "organization", "preferred", "nice_to_have", "competency", "benefits", "employment", "recruitment", "keywords", "unknown"}
-               and (raw.strip() == u.quote or raw.strip() in u.supporting_quotes) for u in units):
+               and any(clean_source_line(raw) == clean_source_line(quote)
+                       for quote in [u.quote, *u.supporting_quotes]) for u in units):
             continue
         if re.fullmatch(r'\s*(?:B[12]|C[12]|Advanced|Expert|Intermediate|Basic)\s*', raw, re.I) and index and not any(u.level == raw.strip() and u.name == job_lines[index-1].strip() for u in units):
             previous = job_lines[index-1].strip()
@@ -397,7 +428,6 @@ def validate_grounded(validator, candidate, job_text, *, semantic=False):
     if semantic:
         from app.services.semantic_requirements import merge_equivalent_source_rows
         requirements = merge_equivalent_source_rows(requirements)
-    result.requirements = requirements
     # Metadata indexes reflect the selected, validated requirements, not stale
     # heuristic classifications constructed for legacy/source-review coverage.
     for req in requirements:
@@ -413,6 +443,8 @@ def validate_grounded(validator, candidate, job_text, *, semantic=False):
         apply_availability(req)
         if req.status != RequirementStatus.STRONG or req.interpretation_uncertain:
             req.clarification_needed = req.reason
+    combine_thresholds(validator, parsed_units, requirements, result.completeness_issues)
+    result.requirements = requirements
     sources = {r.name:r.source_fact_ids for r in requirements}
     scoring_seen = {}
     for req in requirements:
@@ -426,7 +458,7 @@ def validate_grounded(validator, candidate, job_text, *, semantic=False):
     result.partial_matches = [r.name for r in requirements if r.status == RequirementStatus.PARTIAL]
     result.missing_requirements = [r.name for r in requirements if r.status == RequirementStatus.MISSING]
     result.match_sources = sources
-    result.match_evidence = {r.name:r.evidence for r in requirements}
+    result.match_evidence = {r.name:ranked_evidence(r) for r in requirements}
     result.strong_skill_ids = []
     result.partial_skill_ids = []
     result.learning_skill_ids = []
@@ -434,9 +466,17 @@ def validate_grounded(validator, candidate, job_text, *, semantic=False):
     result.supported_keywords = [k for k in candidate.supported_keywords if boundary_contains(k, job_text) and validator.catalog.direct_sources(k)]
     result.unsupported_keywords = [k for k in candidate.unsupported_keywords if boundary_contains(k, job_text) and not validator.catalog.direct_sources(k)]
     visibly_truncated = bool(re.search(r"\b(?:and|or|i|oraz)\s*$", job_text.strip(), re.I))
-    expected = {u.name for u in units if u.category in {"mandatory", "preferred", "nice_to_have"}}
     assessed_source_quotes = [quote for r in requirements for quote in dict.fromkeys([r.source_quote, *r.source_quotes]) if quote]
-    omitted = {u.name for u in units if u.category in {'mandatory','preferred','nice_to_have'} and not any(clean_source_line(quote) in clean_source_line(u.quote) or clean_source_line(u.quote) in clean_source_line(quote) for quote in assessed_source_quotes)} if semantic else {semantic_key(n) for n in expected} - {semantic_key(r.name) for r in requirements}
+    grouped = {clean_source_line(q) for r in requirements if r.minimum_required for q in r.source_quotes}
+    assessed_keys = {semantic_key(r.name) for r in requirements}
+    omitted = {u.name for u in units if u.category in QUALIFICATIONS and clean_source_line(u.quote) not in grouped
+               and (not any(clean_source_line(quote) in clean_source_line(u.quote) or clean_source_line(u.quote) in clean_source_line(quote)
+                            for quote in assessed_source_quotes) if semantic
+                    else semantic_key(u.name) not in assessed_keys)}
+    expected_quotes = {clean_source_line(u.quote) for u in units if u.category in QUALIFICATIONS}
+    pending = {clean_source_line(q) for q in result.unassessed_source_passages}
+    pending.update(clean_source_line(u.quote) for u in units if u.name in omitted)
+    result.source_coverage = {'total': len(expected_quotes), 'assessed': len(expected_quotes - pending)}
     if omitted:
         result.unassessed_source_passages.extend(u.quote for u in units if u.name in omitted)
         result.completeness_issues.append("Some source requirements were not assessed.")
@@ -498,7 +538,7 @@ def validate_grounded(validator, candidate, job_text, *, semantic=False):
                                  "confirmed_absence": sum(r.status == RequirementStatus.ABSENT for r in requirements)}
     if not result.is_reliable:
         result.match_level, result.recommendation = MatchLevel.UNRELIABLE, Recommendation.RETRY
-        result.reasoning_summary = "Incomplete analysis — review required. " + " ".join(result.completeness_issues + result.classification_issues + result.evidence_issues or ["No requirements with a verifiable source were identified."])
+        result.reasoning_summary = ("Incomplete analysis — review required. " + " ".join(result.completeness_issues + result.classification_issues + result.evidence_issues or ["No requirements with a verifiable source were identified."]))[:2000]
         return result
     if not requirements:
         result.match_level, result.recommendation = MatchLevel.LIMITED, Recommendation.REVIEW

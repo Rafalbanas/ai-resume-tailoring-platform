@@ -57,6 +57,7 @@ class JobRequirement(BaseModel):
     required_years: float | None = None
     observed_years: float | None = None
     operator: Literal["single", "all", "any", "ambiguous"] = "single"
+    minimum_required: int = 0
     alternatives: list[str] = Field(default_factory=list)
     accepted_alternatives: list[str] = Field(default_factory=list)
     interpretation_origin: Literal["", "llm", "source_review"] = ""
@@ -84,6 +85,7 @@ class JobRequest(BaseModel):
     offer_valid_until: date | None = None
     salary_range: str = Field(default="", max_length=500)
     job_description: str = Field(default="", max_length=30_000)
+    recruitment_notice: str = Field(default="", max_length=3000)
     tailoring_level: float = Field(default=0.0, ge=0, le=1, allow_inf_nan=False)
     workflow: Literal["job", "custom"] = "job"
     custom_instructions: str = Field(default="", max_length=30_000)
@@ -118,6 +120,10 @@ class JobRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_workflow(self):
+        if self.workflow == 'job':
+            from app.services.recruitment_ai import ai_restrictions
+            self.recruitment_notice = '\n'.join(ai_restrictions(
+                self.recruitment_notice + '\n' + self.job_description))[:3000]
         if self.workflow == "job" and len(self.job_description) < 30:
             raise ValueError("Paste at least 30 characters of the job description.")
         if self.workflow == "custom" and len(self.custom_instructions) < 10:
@@ -139,6 +145,7 @@ class JobExtraction(BaseModel):
     company: str = ""
     role: str = ""
     job_description: str = ""
+    recruitment_notice: str = Field(default="", max_length=3000)
     offer_valid_until: date | None = None
     salary_range: str = Field(default="", max_length=500)
     source: str
@@ -188,6 +195,8 @@ class JobAnalysis(BaseModel):
     requirement_counts: dict[str, int] = Field(default_factory=dict)
     scoring_counts: dict[str, int] = Field(default_factory=dict)
     profile_clarifications: list[str] = Field(default_factory=list)
+    confirmation_required: list[str] = Field(default_factory=list)
+    source_coverage: dict[str, int] = Field(default_factory=dict)
 
 
 class JobTextRequest(BaseModel):

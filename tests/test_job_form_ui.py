@@ -168,3 +168,75 @@ def test_ollama_model_rendering_default():
         csrf_token='synthetic', fallback_enabled=True, ollama_model='synthetic', gemini_model='synthetic',
         ollama_models=['model1', 'model2'], selected_ollama_model='')
     assert 'Ollama (synthetic)' in html
+
+
+def test_pracuj_pl_full_extraction_success(job_page):
+    page, errors = job_page
+    page.locator('#company').fill('')
+    page.locator('#role').fill('')
+    page.locator('#job-description').fill('')
+
+    pracuj_url = "https://www.pracuj.pl/praca/konsultant-konsultantka-ds-helpdesk-ii-linia-wsparcia-katowice-1-maja-133,oferta,1005192606"
+    page.locator('#job-url').fill(pracuj_url)
+
+    calls = []
+    def handle_extraction(route):
+        calls.append(route.request.url)
+        route.fulfill(json={
+            'company': 'Pracuj.pl Consultant',
+            'role': 'DS Helpdesk',
+            'job_description': 'Full description with more than 30 characters to pass the completeness check successfully.',
+            'extraction_method': 'html'
+        })
+
+    def handle_analyze(route):
+        calls.append(route.request.url)
+        route.fulfill(status=202, json={'task_id': 'synthetic', 'view_url': '/tasks/synthetic/view'})
+
+    page.route('**/api/extract-job-url', handle_extraction)
+    page.route('**/analyze', handle_analyze)
+
+    page.locator('#submit').click()
+    page.wait_for_url('**/tasks/synthetic/view')
+
+    assert sum(1 for call in calls if '/api/extract-job-url' in call) == 1
+    assert sum(1 for call in calls if '/analyze' in call) == 1
+    assert not errors
+
+
+def test_pracuj_pl_url_only_blocked(job_page):
+    page, errors = job_page
+    page.locator('#company').fill('')
+    page.locator('#role').fill('')
+    page.locator('#job-description').fill('')
+
+    pracuj_url = "https://www.pracuj.pl/praca/konsultant-konsultantka-ds-helpdesk-ii-linia-wsparcia-katowice-1-maja-133,oferta,1005192606"
+    page.locator('#job-url').fill(pracuj_url)
+
+    calls = []
+    def handle_extraction(route):
+        calls.append(route.request.url)
+        route.fulfill(json={
+            'extraction_method': 'manual_required',
+            'failure_reason': 'blocked'
+        })
+
+    def handle_analyze(route):
+        calls.append(route.request.url)
+        route.fulfill(status=500)
+
+    page.route('**/api/extract-job-url', handle_extraction)
+    page.route('**/analyze', handle_analyze)
+
+    page.locator('#submit').click()
+
+    expect(page.locator('#fetch-status')).to_contain_text('429')
+    expect(page.locator('#fetch-status')).to_contain_text('Clean pasted job offer')
+    expect(page.locator('#fetch-job')).to_be_enabled()
+    expect(page.locator('#clean-job-text')).to_be_enabled()
+    expect(page.locator('#submit')).to_be_enabled()
+
+    assert sum(1 for call in calls if '/api/extract-job-url' in call) == 1
+    assert sum(1 for call in calls if '/analyze' in call) == 0
+    assert page.locator('#job-url').input_value() == pracuj_url
+    assert not errors

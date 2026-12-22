@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}CV preview · CV Tailor{% endblock %}
 {% block content %}
+{% include '_recruitment_notice.html' %}
 {% set cv_workflow = metadata.workflow|default('job') %}
 <div class="preview-head">
   <div>
@@ -28,6 +29,12 @@
     {% endif %}
     <a class="secondary button" href="{% if summary_review and summary_review.required %}#summary-review{% else %}{{ app_root_path|default('') }}/download/{{ slug }}/docx{% endif %}">Download DOCX</a>
     <a class="primary button" href="{% if summary_review and summary_review.required %}#summary-review{% else %}{{ app_root_path|default('') }}/download/{{ slug }}/pdf{% endif %}">Download PDF</a>
+    {% if not summary_review or not summary_review.required %}
+    <form method="post" action="{{ app_root_path|default('') }}/preview/{{ slug }}/pdf-variants">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="secondary" type="submit">Both PDFs · Modern Sidebar + ATS Friendly (ZIP)</button>
+    </form>
+    {% endif %}
     <a class="secondary button" href="{% if summary_review and summary_review.required %}#summary-review{% else %}{{ app_root_path|default('') }}/download/{{ slug }}/html{% endif %}">Download HTML</a>
     <a class="secondary button" href="{% if summary_review and summary_review.required %}#summary-review{% else %}{{ app_root_path|default('') }}/download/{{ slug }}/zip{% endif %}">Download HTML + CSS ZIP</a>
     <a class="secondary button" href="{% if summary_review and summary_review.required %}#summary-review{% else %}{{ app_root_path|default('') }}/html-preview/{{ slug }}{% endif %}">Preview offline HTML</a>

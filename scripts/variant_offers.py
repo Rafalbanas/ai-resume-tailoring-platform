@@ -1,0 +1,86 @@
+EXTRA_OFFERS: dict[str, str] = {
+    "Technical Support Engineer": (
+        "Experience with ticketing systems (Jira, Zendesk)\n"
+        "Proficiency in Linux and Windows environments\n"
+        "Understanding of networking protocols (TCP/IP, DNS)\n"
+        "Troubleshooting hardware and software issues\n"
+        "Preferred skills\n"
+        "ITIL Foundation certification\n"
+        "Knowledge of basic Python for scripting\n"
+        "Responsibilities\n"
+        "Provide timely technical assistance to end-users\n"
+        "Maintain and update technical documentation"
+    ),
+    "IT Administrator": (
+        "Minimum 3 lata doświadczenia w administracji systemami Windows Server\n"
+        "Znajomość technologii wirtualizacji (VMware, Hyper-V)\n"
+        "Biegłość w obsłudze systemów Active Directory i Group Policy\n"
+        "Umiejętność konfiguracji urządzeń sieciowych (Cisco, Ubiquiti)\n"
+        "Preferred skills\n"
+        "Znajomość skryptowania PowerShell\n"
+        "Doświadczenie z systemami backupowymi (Veeam)\n"
+        "Responsibilities\n"
+        "Zapewnienie ciągłości działania infrastruktury IT\n"
+        "Administracja kontami użytkowników i uprawnieniami"
+    ),
+    "Cloud Support Engineer": (
+        "Experience with AWS or Azure cloud platforms\n"
+        "Knowledge of Infrastructure as Code (Terraform, CloudFormation)\n"
+        "Familiarity with Docker and Kubernetes\n"
+        "Basic understanding of CI/CD pipelines\n"
+        "Preferred skills\n"
+        "AWS Solutions Architect certification\n"
+        "Experience with Prometheus/Grafana\n"
+        "Responsibilities\n"
+        "Monitor cloud service health and performance\n"
+        "Troubleshoot cloud infrastructure incidents"
+    ),
+    "AI Specialist": (
+        "Strong background in Machine Learning and Deep Learning\n"
+        "Proficiency in Python and PyTorch/TensorFlow\n"
+        "Understanding of NLP and Large Language Models (LLMs)\n"
+        "Experience with data preprocessing techniques\n"
+        "Preferred skills\n"
+        "Knowledge of Hugging Face ecosystem\n"
+        "Experience with LangChain or LlamaIndex\n"
+        "Responsibilities\n"
+        "Develop and fine-tune AI models for specific use cases\n"
+        "Optimize inference performance for production environments"
+    ),
+    "Python Developer": (
+        "3+ years of experience in Python backend development\n"
+        "Proficiency in Django or Flask frameworks\n"
+        "Understanding of RESTful API design and integration\n"
+        "Experience with SQL and NoSQL databases (PostgreSQL, MongoDB)\n"
+        "Preferred skills\n"
+        "Familiarity with Celery and RabbitMQ\n"
+        "Basic understanding of Docker containers\n"
+        "Responsibilities\n"
+        "Develop and maintain scalable web applications\n"
+        "Optimize database queries and application logic"
+    ),
+    "Data Quality Engineer": (
+        "Expertise in SQL and data transformation tools\n"
+        "Experience with data validation frameworks\n"
+        "Familiarity with ETL pipelines (Airflow, Spark)\n"
+        "Knowledge of statistics and data cleaning techniques\n"
+        "Preferred skills\n"
+        "Experience with Great Expectations tool\n"
+        "Proficiency in Pandas and NumPy\n"
+        "Responsibilities\n"
+        "Design and implement automated data quality checks\n"
+        "Identify and resolve data anomalies in production pipelines"
+    ),
+    "Network Engineer": (
+        "Experience in configuring routers and switches (Cisco, Juniper)\n"
+        "Knowledge of routing protocols (BGP, OSPF)\n"
+        "Familiarity with VPN technologies and Firewalls\n"
+        "Understanding of VLAN tagging and STP\n"
+        "Preferred skills\n"
+        "CCNP certification\n"
+        "Knowledge of Python for network automation\n"
+        "Responsibilities\n"
+        "Manage core network infrastructure and updates\n"
+        "Troubleshoot connectivity issues across different sites"
+    ),
+}

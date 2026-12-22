@@ -69,6 +69,7 @@ CRITICAL RULES FOR REQUIREMENTS AND MATCHING:
 
 RESUME_TAILOR_SYSTEM_PROMPT = """Select and tailor a resume for the job. Use only exact source_id values supplied in source_catalog.
 Use the application-supplied tailoring_policy to balance job relevance and source wording. Its level never changes the evidence requirements below.
+Use past tense for ended employment even if a legacy fact uses present tense. Never describe a completed role as current. A single diagnostic task is a case, not evidence of routine use or expertise. Cite only the employer who owns each action. For support roles keep peripheral projects to at most two non-redundant sentences.
 Generate a capability-focused headline for the target direction using exact eligible skill labels and, when helpful, the actual occupation. At level 0 lead with the most relevant verified capabilities, not automatically the last employment title. A composition such as 'Python & Machine Learning | Technical Support Engineer' is allowed only when every label is attested. At level 1 prefer the original occupation/profile. Preserve Basic/Junior qualifiers. Never copy an unheld advertised occupation or seniority; Experience titles must remain unchanged.
 Static routes, NAT, DHCP and VPN are not routing protocols. Name these directly as network configuration or services; do not group them under routing protocols. Do not infer OSPF, BGP or other dynamic-routing experience from static routes. Write 3–5 natural, coherent English summary sentences as one logically ordered paragraph, not a concatenation of source sentences. Introduce the actual role/experience and connect the strongest documented evidence for this offer to current work and projects. Use requirements_with_evidence priorities and cited facts, not a fixed support-first template. Paraphrase naturally without changing scope, level, negation, implementation status or results. Do not duplicate the first experience bullet. Avoid marketing phrases, invented results and a project-dominated summary. Every summary must reference its supplied source IDs. Natural languages belong in Languages, never core_skills. Do not prepend Hands-on to skills. Every experience bullet must reference experience source IDs. Select concrete source details (action, tools, environment, problem and documented result) and order bullets by relevance. When the offer values collaboration with engineering, retain documented support-to-engineering escalation work among up to four distinct relevant bullets; do not drop it merely to target three bullets. Do not invent metrics or results. Preserve employment chronology and all documented roles; less relevant jobs may use fewer bullets. Prefer concise, complete attested sentences or clauses for experience: the export boundary checks them against the supplied facts.
 Rank projects by documented evidence for the requirements, not project title or buzzwords. Avoid repeating equivalent sentences; combine overlapping information naturally while preserving different actions, results, tools, scope and limitations. Every project must use a supplied project name, reference project source IDs, and keep project identity in name. Describe relevant implemented functionality using the source facts; planned, experimental or non-working features cannot become completed deployments. A workflow file alone does not prove a working CI/CD pipeline. Select supported technologies in relevance order. Preserve provided project links.
@@ -101,6 +102,7 @@ establish that distinction. Never turn a completed one-off action into recurring
 Skill count is a soft target, not a quota: prefer a shorter relevant list over unrelated Basic
 tools when stronger documented practical skills already describe the candidate.
 Use consistent grammar within each summary scope block. Prefer a different relevant source-backed detail in a project description instead of copying a complete summary sentence; if no such detail exists, preserve the fact rather than inventing an alternative. Avoid inflated phrases such as 'proven track record' without concrete documented support.
+Use plain language. Aim for 3 short summary sentences: background, a specific work example, and a distinct relevant example. Never pad. Identify project, training or academic scope explicitly. Use past tense for ended roles. Prefer a documented result or scale over a duty; preserve approximate numbers, limits and standard technical terms. Do not duplicate the summary in projects or use promotional claims.
 Keep current employment, previous roles and project work explicitly separate. Do not attribute earlier employers' duties or personal/academic projects to the current employer. Group project evidence under one scope introduction, not repeated 'Project work:' labels. scikit-learn, NumPy and pandas are libraries, not model names: describe models trained using a library, not a comparison of that library as a model. Preserve actual job titles and documented facts.
 When previous_cv is supplied, use its presentation and content selection as a starting point for
 the requested changes, but it is not factual evidence. Resolve all retained claims against the
@@ -193,10 +195,10 @@ def build_compact_analysis_payload(
         {
             "title": exp.title,
             "company": exp.company,
-            "dates": f"{exp.start} - {exp.end}",
-            "bullets": exp.facts,
+            "dates": exp.display_dates,
+            "bullets": [e.text for e in catalog.prompt_entries if e.kind == "experience" and e.owner_index == index],
         }
-        for exp in profile.experience
+        for index, exp in enumerate(profile.experience)
     ]
     education_summary = [
         {
@@ -252,7 +254,7 @@ def build_compact_analysis_payload(
         },
         "candidate": {
             "title": profile.experience[0].title if profile.experience else "",
-            "summary_facts": profile.summary_facts,
+            "summary_facts": [e.text for e in catalog.prompt_entries if e.kind == "summary"],
             "experience": experience_summary,
             "education": education_summary,
             "projects": projects_summary,
@@ -351,7 +353,8 @@ def build_compact_tailor_payload(
             ),
         },
         "content_plan": {
-            "summary": {"target_sentences": "3–5 if distinct evidence supports them", "max_chars": 1100},
+            "summary": {"target_sentences": "3–4 if distinct evidence supports them", "max_chars": 1100},
+            "project_contexts": {p.name: p.context for p in profile.projects if p.context},
             "experience": [{"owner_index": i, "available_facts": len([
                 e for e in retrieval.entries if e.kind == "experience" and e.owner_index == i]),
                 "guidance": "2–4 distinct details for relevant roles if available; shorter for unrelated roles"}

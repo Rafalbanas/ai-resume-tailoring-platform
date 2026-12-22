@@ -16,8 +16,9 @@ from app.models.job import JobExtraction, JobRequest, JobTextRequest, JobUrlRequ
 from app.models.resume import TailoredResume
 from app.models.skills import SkillEvidence, VerifiedSkill
 from app.services.ai_provider import AIProviderError
+from app.services.analysis_refresh import refresh_analysis_context
 from app.services.artifact_transaction import commit_artifacts, staged_artifacts
-from app.services.evidence_gaps import evidence_questions
+from app.services.evidence_gaps import profile_questions
 from app.services.fact_catalog import FactCatalog
 from app.services.fact_validator import FactValidator
 from app.services.manual_resume import check_edit, truth_lock_level
@@ -204,7 +205,8 @@ async def clean_job_text(request: Request, payload: JobTextRequest):
     candidate = clean_pasted_offer(payload.text, payload.url)
     from app.services.job_extractors.deadline import labelled_deadline
     candidate.offer_valid_until = labelled_deadline(payload.text)
-    return request.app.state.job_extractor._result(candidate, payload.url, "html" if candidate.usable else "manual_required")
+    return request.app.state.job_extractor._result(candidate, payload.url, "html" if candidate.usable else "manual_required",
+                                                   pasted=payload.text)
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -242,6 +244,7 @@ async def index(request: Request, from_task: str | None = None, from_draft: str 
             form_data["company"] = job_payload.get("company", "")
             form_data["role"] = job_payload.get("role", "")
             form_data["job_description"] = job_payload.get("job_description", "")
+            form_data["recruitment_notice"] = job_payload.get("recruitment_notice", "")
             form_data["job_url"] = job_payload.get("job_url", "")
             form_data['offer_valid_until'] = job_payload.get('offer_valid_until') or ''
             from app.services.offer_salary import extract_offer_salary
@@ -291,6 +294,7 @@ async def analyze(
     company: Annotated[str, Form()] = "",
     role: Annotated[str, Form()] = "",
     job_description: Annotated[str, Form()] = "",
+    recruitment_notice: Annotated[str, Form(max_length=3000)] = "",
     job_url: Annotated[str, Form()] = "",
     offer_valid_until: Annotated[str, Form(max_length=10)] = "",
     salary_range: Annotated[str, Form(max_length=500)] = "",
@@ -317,9 +321,12 @@ async def analyze(
                          offer_valid_until=offer_valid_until if workflow == 'job' else None,
                          salary_range=(salary_range.strip() or extract_offer_salary(job_description)) if workflow == 'job' else '',
                          job_description=job_description if workflow == "job" else "",
+                         recruitment_notice=recruitment_notice if workflow == "job" else "",
                          custom_instructions=job_description if workflow == "custom" else "",
                          workflow=workflow, cv_name=cv_name, source_cv=source_cv,
                          tailoring_level=tailoring_level)
+        if job.recruitment_notice and (await request.form()).get('policy_reviewed') != 'on':
+            raise HTTPException(409, 'Review employer restrictions before using AI. Use Paste Existing CV for manual editing.')
         if source_cv:
             request.app.state.storage.load_application(source_cv)
     except (OSError, KeyError) as exc:
@@ -548,6 +555,9 @@ async def analysis_view(request: Request, draft_id: str):
     except (DraftDataError, json.JSONDecodeError, ValidationError):
         logger.exception("Could not open draft %s", draft_id)
         return draft_error_response(request, missing=False)
+    response.analysis = refresh_analysis_context(
+        response.analysis, job, request.app.state.profile, request.app.state.skills_bank,
+    )
     validation = FactValidator(request.app.state.profile, request.app.state.skills_bank, response.analysis,
         review_key=request.app.state.settings.csrf_secret).validate(response.resume, job)
     checked = validation.resume
@@ -555,12 +565,13 @@ async def analysis_view(request: Request, draft_id: str):
         account_context(request.app.state.auth_store.username, 'draft', draft_id))
     if job.workflow == "custom":
         resume_html = await cpu_work(request, request.app.state.pdf_generator.render_preview,
-                                    checked, request.app.state.profile, template_name="ats_classic")
+                                    checked, request.app.state.profile, template_name="modern_sidebar")
         return request.app.state.templates.TemplateResponse(
             request=request, name="custom_cv_draft.html", context=context(
                 request, job=job, draft_id=draft_id, resume_html=resume_html,
                 summary_review=review, validation_warnings=validation.warnings,
                 provider_used=response.provider_used, model_used=response.model_used))
+    from app.services.resume_editorial import editorial_issues
     return request.app.state.templates.TemplateResponse(
         request=request, name="analysis.html",
         context=context(
@@ -568,11 +579,12 @@ async def analysis_view(request: Request, draft_id: str):
             job=job,
             analysis=response.analysis,
             token_usage=response.token_usage,
-            evidence_questions=evidence_questions(response.analysis),
+            evidence_questions=profile_questions(response.analysis, request.app.state.profile),
             draft_id=draft_id,
             summary_review=review,
             tailoring_resume=checked,
-            editorial_warnings=validation.editorial_warnings,
+            editorial_warnings=list(dict.fromkeys([*validation.editorial_warnings,
+                *editorial_issues(checked, request.app.state.profile)])),
             provider_used=getattr(response, "provider_used", "unknown"),
             model_used=getattr(response, "model_used", "unknown"),
             fallback_used=getattr(response, "fallback_used", False),
@@ -586,17 +598,21 @@ async def save_analysis_evidence(request: Request, draft_id: str):
     guard(request)
     form = await request.form()
     validate_csrf(str(form.get("csrf_token", "")), request.cookies.get(request.app.state.settings.csrf_cookie_name, ""), request.app.state.settings.csrf_secret)
-    from app.services.evidence_gaps import answer_fact, evidence_questions
+    from app.services.evidence_gaps import answer_fact
     from app.services.profile_enrichment import apply_enrichment
     try:
         _, response = request.app.state.storage.load_draft(draft_id)
-        question = next((q for q in evidence_questions(response.analysis) if q["id"] == form.get("question_id")), None)
+        question = next((q for q in profile_questions(response.analysis, request.app.state.profile)
+                         if q["id"] == form.get("question_id")), None)
         if question is None:
             raise ValueError("This question is not a current evidence gap.")
         fact = answer_fact(question, str(form.get("answer", "")), str(form.get("scope", "")),
                            str(form.get("experience_context", "")), str(form.get("details", "")),
                            consent=form.get("save_consent") == "on")
-        apply_enrichment(request.app.state.settings.data_dir, {"summary_facts": [fact]})
+        plan = {"summary_facts": [fact]}
+        if question.get("owner"):
+            plan = {question["kind"] + "_facts": [{"owner": question["owner"], "facts": [fact]}]}
+        apply_enrichment(request.app.state.settings.data_dir, plan)
         from app.services.profile_loader import load_master_profile
         profile, status = load_master_profile(request.app.state.settings)
         request.app.state.profile, request.app.state.profile_status = profile, status
@@ -611,7 +627,7 @@ async def save_analysis_evidence(request: Request, draft_id: str):
 
 @router.post("/generate/{draft_id}")
 async def generate(request: Request, draft_id: str, csrf_token: Annotated[str, Form()],
-                    template_name: Annotated[Literal["modern_sidebar", "ats_classic"], Form()] = "ats_classic",
+                    template_name: Annotated[Literal["modern_sidebar", "ats_classic"], Form()] = "modern_sidebar",
                      summary_confirmed: Annotated[str, Form()] = '', summary_token: Annotated[str, Form()] = '',
                      cv_name: Annotated[str, Form(max_length=150)] = '',
                      background_export: Annotated[bool, Form()] = False):
@@ -1479,6 +1495,29 @@ async def download(request: Request, slug: str, kind: str):
     return await _saved_download(request, slug, kind)
 
 
+@router.post('/preview/{slug}/pdf-variants')
+async def pdf_variants(request: Request, slug: str, csrf_token: Annotated[str, Form()]):
+    """Render the saved text twice without switching the saved layout or photo."""
+    guard(request)
+    limit_request(request)
+    state = request.app.state
+    validate_csrf(csrf_token, request.cookies.get(state.settings.csrf_cookie_name, ''), state.settings.csrf_secret)
+    try:
+        _, resume, _, metadata = state.storage.load_application(slug)
+    except (OSError, ValueError, ValidationError) as exc:
+        raise HTTPException(404, 'Resume not found') from exc
+    review = summary_review(resume, state.profile, state.settings.csrf_secret,
+        account_context(state.auth_store.username, 'saved', slug), metadata.get('summary_confirmation', ''))
+    require_confirmation(review, '', '')
+    from app.services.draft_export import render_pdf_variants
+    try:
+        archive = await cpu_work(request, render_pdf_variants, state, resume, metadata)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(archive, media_type='application/zip', headers={
+        'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="cv-variants.zip"'})
+
+
 @router.get('/html-preview/{slug}', response_class=HTMLResponse)
 async def html_preview(request: Request, slug: str):
     return await _saved_download(request, slug, 'html', inline=True)
@@ -1601,6 +1640,7 @@ async def run_compare(
     role: Annotated[str, Form()],
     job_description: Annotated[str, Form()],
     csrf_token: Annotated[str, Form()],
+    recruitment_notice: Annotated[str, Form(max_length=3000)] = "",
     job_url: Annotated[str, Form()] = "",
 ):
     guard(request)
@@ -1609,7 +1649,8 @@ async def run_compare(
     if len(job_description) > request.app.state.settings.max_job_description_chars:
         raise HTTPException(status_code=413, detail="Job description is too long")
     try:
-        job = JobRequest(company=company, role=role, job_url=job_url or None, job_description=job_description)
+        job = JobRequest(company=company, role=role, job_url=job_url or None, job_description=job_description,
+                         recruitment_notice=recruitment_notice)
     except ValidationError:
         return request.app.state.templates.TemplateResponse(
             request=request, name="compare.html",
@@ -1617,6 +1658,8 @@ async def run_compare(
             status_code=422,
         )
 
+    if job.recruitment_notice and (await request.form()).get('policy_reviewed') != 'on':
+        raise HTTPException(409, 'Review employer restrictions before comparing AI models.')
     # Idempotency check to prevent duplicate comparison runs
     key = compute_idempotency_key(
         "compare",

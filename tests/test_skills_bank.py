@@ -568,6 +568,19 @@ def test_skill_fill_keeps_more_than_ten_relevant_skills(tmp_path, profile):
     assert len(result.core_skills) == 16
 
 
+def test_targeted_bank_selection_drops_unrelated_model_choice_only_for_targeted_mode(tmp_path, profile):
+    values = [skill("SQL"), skill("Python", level="basic"), skill("Log analysis"), skill("scikit-learn")]
+    store = bank(tmp_path, profile, values)
+    posting = job("SQL, Python and log analysis for application incidents.")
+    original = resume([s.name for s in values], [s.id for s in values])
+    validator = FactValidator(profile, store)
+    result = validator.validate(original, posting).resume
+    assert set(result.core_skills) == {"SQL", "Basic Python", "Log analysis"}
+    assert result.core_skills == [store.wording(store.get(i)) for i in result.selected_skill_ids]
+    assert "scikit-learn" in validator.validate(original, posting, preserve_skills=True).resume.core_skills
+    assert "scikit-learn" in validator.validate(original, posting.model_copy(update={"tailoring_level": 1})).resume.core_skills
+
+
 def test_skill_fill_preserves_truth_lock_and_deduplication(tmp_path, profile):
     python = skill("Python", level="basic")
     duplicate = skill("Python alias")

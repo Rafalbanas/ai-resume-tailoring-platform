@@ -149,6 +149,26 @@ def deduplicate_project_text(value):
     return ' '.join(result)
 
 
+def compact_academic_project(value):
+    """Prefer a methods sentence over a nominal repeat of the same thesis."""
+    sentences = project_sentences(value)
+    if len(sentences) < 2:
+        return value
+    leader = sentences[0]
+    if not re.search(r'\b(?:MSc|master.s|bachelor.s) thesis\b', leader, re.I):
+        return value
+    for detail in sentences[1:]:
+        if (re.match(r'^Used\b', detail)
+                and re.search(r'\b(?:MSc|master.s|bachelor.s) thesis\b', detail, re.I)
+                and re.search(r'\bmodel comparison\b', detail, re.I)
+                and re.search(r'\bcomparison of (?:multiple )?(?:machine learning )?models\b', leader, re.I)
+                and not re.search(r'\b(?:not|only|no|experimental|planned|without)\b|\d', leader, re.I)):
+            subject = re.search(r'\bpipeline for (.*?) and comparison of', leader, re.I)
+            if subject and subject[1].casefold() in detail.casefold() and 'pipeline' in detail.casefold():
+                return ' '.join(sentences[1:])
+    return value
+
+
 def project_sentences(value):
     """Use complete source sentences for selection; never trim words to a budget."""
     return [sentence.strip() for sentence in _SENTENCES.split(value.strip()) if sentence.strip()]
@@ -306,8 +326,9 @@ def deduplicate_bullets(bullets):
     return kept
 
 
-def quality_issues(resume, profile):
-    issues = []
+def quality_issues(resume, profile, *, include_summary_overlap=True):
+    from app.services.resume_editorial import editorial_issues
+    issues = editorial_issues(resume, profile, include_summary_overlap=include_summary_overlap)
     blocks = [('summary', resume.professional_summary)]
     blocks += [(f'experience: {e.company}', b.text) for e in resume.experience for b in e.bullets]
     blocks += [(f'project: {p.name}', p.description) for p in resume.projects]

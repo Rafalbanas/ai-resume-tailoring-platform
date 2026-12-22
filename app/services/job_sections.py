@@ -2,6 +2,8 @@
 import re
 from dataclasses import dataclass, field
 
+from app.services.recruitment_ai import ai_restrictions
+
 
 @dataclass
 class SourceUnit:
@@ -23,8 +25,8 @@ PREFERRED = re.compile(r'^(?:preference will be given.*|preferred(?: qualificati
 MANDATORY = re.compile(
     r'^(?:(?:(?:basic|essential|minimum|key|skills?\s*&|technical|candidate|required)\s+)*(?:requirements|qualifications)|'
     r'required\s+skills\s+and\s+experience|requirements\s+qualifications\s*&\s*experience|'
-    r'skills\s+and\s+attributes\s+for\s+success|what\s+we\s+look\s+for|'
-    r'the\s+skills\s+you\s+bring|what\s+you\s+bring|your\s+profile|we\s+are\s+looking\s+for(?:,?\s+you,?\s+if\s+you\s+have)?|must\s+have|'
+    r'skills\s+and\s+attributes\s+for\s+success|what\s+we\s+look\s+for|what we are looking for(?: in you)?|'
+    r'the\s+skills\s+you\s+bring|what\s+you\s+bring|your\s+profile|we\s+are\s+looking\s+for(?:,?\s+you,?\s+if\s+you\s+have)?|must[ -]+haves?|'
     r'wymagania.*|nasze\s+wymagania|nasze\s+oczekiwania|czego\s+oczekujemy|umiejętności,\s+których\s+oczekujemy\s+od\s+kandydatów|'
     r'kwalifikacje\s+i\s+staż\s+pracy\s+zgodne\s+z\s+poniższym|you\s+bring|profil\s+pracownika|candidate\s+profile|mandatory\s+requirements|'
     r'You[’\x27]re\s+a\s+perfect\s+match\s+for\s+the\s+role\s*,?\s+if)\s*:?$', re.I
@@ -46,7 +48,7 @@ ORG = re.compile(r'^(?:o nas|kim jesteśmy|opis firmy|company overview|departmen
 STACK = re.compile(r"^(?:tech stack|skills used|technologies used|portal technology tags)\s*:?$", re.I)
 CONTEXT_HEADINGS = {
     "keywords": re.compile(r"^(?:ATS keywords|ATS keyword list|keywords)\s*:?$", re.I),
-    "benefits": re.compile(r'^(?:perks(?:\s*&\s*benefits)?|benefits|we offer(?:\s+(?:valuable\s+)?benefits(?:,\s+such\s+as)?)?|what (?:do )?we offer|what can you expect from us|dla ciebie|oferujemy|to oferujemy|ze swej strony możemy zaoferować|co oferujemy\??|co zyskujesz,? dołączając do [^?]+\?|what you get in return|in return for .+|(?:also,?\s+)?to reward .+you[’\x27]ll get|Why is joining us worth it\?|why [\w &.\-]+\?|Here[’\x27]s\s+why\s+you[’\x27]ll\s+love\s+[^:\n]+)\s*:?$', re.I),
+    "benefits": re.compile(r'^(?:perks(?:\s*(?:&|and)\s*benefits)?|benefits|we offer(?:\s+(?:valuable\s+)?benefits(?:,\s+such\s+as)?)?|what (?:do )?we offer|what can you expect from us\??|Here[’\x27]s\s+what\s+we\s+offer|dla ciebie|oferujemy|to oferujemy|ze swej strony możemy zaoferować|co oferujemy\??|co zyskujesz,? dołączając do [^?]+\?|what you get in return|in return for .+|(?:also,?\s+)?to reward .+you[’\x27]ll get|Why is joining us worth it\?|why [\w &.\-]+\?|Here[’\x27]s\s+why\s+you[’\x27]ll\s+love\s+[^:\n]+|Reasons why this (?:job|role|position) would be interesting to you)\s*:?$', re.I),
     "employment": re.compile(r'^(?:employment (?:conditions|terms)|compensation|salary|contract|work mode|working conditions)\s*:?$', re.I),
     "recruitment": re.compile(r'^(?:recruitment(?: process| stages)?|hiring process|what happens once you apply\??|interview(?:ing)?(?: process| stages| with .+)?|proces rekrutacji|etapy rekrutacji|Nasz proces rekrutacji|Potrzebujesz więcej informacji\??|Kontakt|Contact information)\s*:?$', re.I),
 }
@@ -59,6 +61,20 @@ PREFERENCE_MARKER = re.compile(r'\b(?:preferred|preferably|nice.to.have|big plus
 
 APPLICATION = re.compile(r"(?:\b(?:aplikuj|apply)\b.*(?:nadrobisz|learn|anyway|regardless)|(?:nie masz|don.t meet|don.t have).*(?:aplikuj|apply))", re.I)
 WORK_CONDITION = re.compile(r"(?:full.time job|based and eligible for employment|contract of employment|^(?:praca|pracę|work|remote|hybrid|on.site|gotowość do|willingness to travel)\b.*(?:zdaln|hybryd|remote|hybrid|travel|wizyt)|(?:occasional|okazjonaln\w*)\s+(?:client visits|wizyt)|^(?:client visits|wizyty u klientów))", re.I)
+PERSONAL_CONDITION = re.compile(
+    r'\b(?:(?:ability|willingness|available|willing|required|prepared|ready) to (?:travel|relocate)|'
+    r'must travel|travel (?:is )?required|(?:international )?travel availability|'
+    r'weekend (?:working )?(?:rotation|shifts?|work|availability)|'
+    r'work(?:ing)? (?:on )?weekends?|(?:availability|available) (?:for|on) weekends?|'
+    r'gotowość do (?:podróży|wyjazdów|pracy w weekendy))\b', re.I)
+EXTRA_HEADINGS = {
+    'the role entails': 'responsibility',
+    'nice-to-have skills': 'preferred',
+    'nice to have skills': 'preferred',
+    'nice-to-have qualifications': 'preferred',
+    'what we offer colleagues': 'benefits',
+    'location': 'employment',
+}
 
 
 def clean_source_line(raw: str) -> str:
@@ -138,6 +154,14 @@ def normalize_source_layout(text: str) -> str:
     Keep this projection separate from the original offer used for provenance.
     """
     text = re.sub(r'(?<!\n)(?=[•●▪◦])', '\n', text)
+    # Some employer exports collapse list items into "- First. - Second.".
+    # Only split an existing bullet list at a sentence-ending delimiter, not
+    # technical hyphens, prose dashes, negative numbers or compound conditions.
+    text = '\n'.join(
+        re.sub(r'(?<=[.!?;])[ \t]+-[ \t]+(?=[A-Z])', '\n- ', line)
+        if re.match(r'^\s*[-*]\s+', line) else line
+        for line in text.splitlines()
+    )
     for heading in ('Do Twoich obowiązków będzie należało:', 'Idealnie abyś posiadał/a:',
                     'Mile widziane:', 'Ze swej strony możemy zaoferować:'):
         text = re.sub(r'(?<!\n)(' + re.escape(heading) + r')', r'\n\1', text)
@@ -160,7 +184,9 @@ def extract_sections(text: str) -> tuple[list[SourceUnit], list[str]]:
         if not line:
             continue
         heading = line.rstrip(':').strip()
-        if PREFERRED.fullmatch(line):
+        if heading.casefold() in EXTRA_HEADINGS:
+            category = EXTRA_HEADINGS[heading.casefold()]
+        elif PREFERRED.fullmatch(line):
             category = 'preferred'
         elif MANDATORY.fullmatch(heading) or NEEDED.fullmatch(heading) or QUALIFICATION_HEADING.fullmatch(heading):
             category = 'mandatory'
@@ -168,13 +194,13 @@ def extract_sections(text: str) -> tuple[list[SourceUnit], list[str]]:
             category = 'responsibility'
         elif re.fullmatch(r'role overview\s*:?', line, re.I):
             category = 'unknown'
-        elif ORG.fullmatch(line):
+        elif ORG.fullmatch(line) or (category == 'benefits' and re.fullmatch(r'About [\w &.-]{2,50}', heading, re.I)):
             category = 'organization'
         elif re.match(r'^why join [^?]+\?', line, re.I):
             category = 'organization'
         elif STACK.fullmatch(line):
             category = 'competency'
-        elif re.fullmatch(r'(?:soft skills|experience)\s*:', line, re.I):
+        elif re.fullmatch(r'(?:about the (?:role|position)|opis stanowiska)\s*:?|(?:soft skills|experience)\s*:', line, re.I):
             # Section labels are provenance, never assessable qualifications.
             # A new neutral section ends the previous priority; its contents
             # stay available for model interpretation without assuming a priority.
@@ -185,15 +211,22 @@ def extract_sections(text: str) -> tuple[list[SourceUnit], list[str]]:
             category = None
             section = heading
             continue
-        elif structural_heading or (line.endswith(':') and len(line.split()) <= 8 and not REQUIREMENT_SIGNAL.search(line)):
+        elif structural_heading or (line.endswith(':') and len(line.split()) <= 8 and not REQUIREMENT_SIGNAL.search(line)
+                                    and not re.search(r'\b(?:one|two|three|\d+)(?: or more)? of\b', line, re.I)):
             category = 'unknown'
         else:
             if INSTRUCTION.search(line):
                 continue
+            if ai_restrictions(line):
+                units.append(SourceUnit(line, line, 'recruitment', 'AI use policy, not a qualification',
+                                        section, f'source_{len(units)+1}'))
+                continue
             if APPLICATION.search(line):
                 units.append(SourceUnit(line, line, 'recruitment', 'Application encouragement, not a qualification', section, f'source_{len(units)+1}'))
                 continue
-            if WORK_CONDITION.search(line):
+            if (WORK_CONDITION.search(line)
+                    or category not in {'benefits', 'organization'} and PERSONAL_CONDITION.search(line)
+                    or re.search(r'\b(?:require|perform|subject to) (?:a )?background check\b', line, re.I)):
                 units.append(SourceUnit(line, line, 'employment', 'Working arrangement requires personal confirmation; excluded from skills scoring', section, f'source_{len(units)+1}'))
                 continue
             if category is None:
@@ -202,7 +235,8 @@ def extract_sections(text: str) -> tuple[list[SourceUnit], list[str]]:
                 units.append(SourceUnit(line, line, 'unknown' if category == 'unknown' else 'mandatory', 'Qualification signal outside a qualification section; priority needs review', section, f'source_{len(units)+1}', uncertain=True))
                 continue
             # An introductory category has no independently assessable condition.
-            if line.endswith(':') and re.search(r'(?:following|knowledge with|skills and experience)', line, re.I):
+            if (line.endswith(':') and re.search(r'(?:following|knowledge with|skills and experience)', line, re.I)
+                    and not re.search(r'\b(?:one|two|three|\d+)(?: or more)? of\b', line, re.I)):
                 continue
             if re.match(r'develop yourself\b', line, re.I):
                 category = 'organization'

@@ -223,3 +223,23 @@ def test_real_a4_preference_omits_optional_detail_not_summary_or_project(tmp_pat
     assert len(fitted.experience) == len(profile.experience)
     assert all(e.bullets for e in fitted.experience)
     assert warnings
+
+
+def test_optional_fit_retains_full_resume_near_processing_deadline(monkeypatch, tmp_path):
+    import time
+
+    from app.services.pdf_generator import PDFGenerator
+    from app.services.processing import DEADLINE
+
+    validator, resume = sample()
+    generator = PDFGenerator(Path("templates"), Path("static"), tmp_path)
+    def unexpected(*args, **kwargs):
+        raise AssertionError('optional probe must not consume the remaining deadline')
+    monkeypatch.setattr(generator, '_fits_one_page', unexpected)
+    token = DEADLINE.set(time.monotonic() + 10)
+    try:
+        fitted, _ = generator.fit_resume(resume, validator.profile, {}, prefer_one_page=True,
+                                         template_name='ats_classic', fact_validator=validator)
+        assert fitted == resume
+    finally:
+        DEADLINE.reset(token)

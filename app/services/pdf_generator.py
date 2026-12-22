@@ -18,6 +18,7 @@ from app.services.fact_catalog import FactCatalog
 from app.services.languages import profile_languages
 from app.services.professional_summary import deduplicate_summary
 from app.services.profile_photo import ProfilePhotoStore
+from app.services.resume_editorial import skill_groups
 from app.services.resume_export import contacts, link_display, prepare_resume, validate_layout, validate_pdf_output
 
 OPTIONAL_FIT_SECONDS = 20
@@ -93,6 +94,8 @@ class PDFGenerator:
             resume.interests = []
         render_context = dict(
             resume=resume,
+            skill_groups=skill_groups(resume.core_skills, profile),
+            project_contexts={p.name: p.context for p in profile.projects},
             personal=profile.personal,
             contacts=contacts(profile),
             link_display=link_display,
@@ -156,7 +159,7 @@ class PDFGenerator:
         document = self._render_document(markup)
         validate_layout(document)
         pdf = document.write_pdf(pdf_tags=True)
-        validate_pdf_output(pdf, profile)
+        validate_pdf_output(pdf, profile, markup=markup)
         import pypdfium2
         from pypdf import PdfReader
 
@@ -226,12 +229,13 @@ class PDFGenerator:
             output.write_bytes(decoded(process('pdf', self._processing_payload(resume, profile, layout_guide,
                 template_name=template_name, photo_enabled=photo_enabled))))
             return
-        document = self._render_document(self.render_html(
+        markup = self.render_html(
             resume, profile, layout_guide, template_name=template_name, photo_enabled=photo_enabled
-        ))
+        )
+        document = self._render_document(markup)
         validate_layout(document)
         pdf = document.write_pdf(pdf_tags=True)
-        validate_pdf_output(pdf, profile)
+        validate_pdf_output(pdf, profile, markup=markup)
         output.write_bytes(pdf)
 
     def export_html_assets(self, resume, profile, layout_guide=None, *, template_name='modern_sidebar',
@@ -514,6 +518,8 @@ class PDFGenerator:
             # layout probes, never the full budget needed to export the CV.
             deadline = time.monotonic() + OPTIONAL_FIT_SECONDS
             outer = DEADLINE.get()
+            if outer is not None and outer - time.monotonic() < 30:
+                return deepcopy(resume), ["Optional one-page fitting unavailable; full CV retained."]
             token = DEADLINE.set(min(deadline, outer) if outer is not None else deadline)
             try:
                 return self._fit_resume(resume, profile, guide, template_name=template_name,

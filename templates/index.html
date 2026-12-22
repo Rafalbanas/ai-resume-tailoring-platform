@@ -65,6 +65,7 @@
       <small>Includes input and output tokens. Applies to the default model too. Model support is checked before generation; larger contexts need more memory.</small>
     </label>
   </div>
+  {% with notice_input=true %}{% include '_recruitment_notice.html' %}{% endwith %}
   <label id="prompt-field"><span id="prompt-label">Job description</span><textarea id="job-description" name="job_description" minlength="30" maxlength="30000" placeholder="Paste the complete job description here…">{{ custom_instructions if workflow == 'custom' else job_description or '' }}</textarea></label>
   <button id="clean-job-text" class="secondary" type="button">Clean pasted job offer</button>
   <p class="field-hint" id="job-prompt-hint">Paste a job offer copied from any job board or company website, then clean it to remove page clutter. No URL is needed. Review the cleaned text and complete the company and role before analysis.</p>

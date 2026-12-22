@@ -1,0 +1,12 @@
+{% set notice = job.recruitment_notice if job else recruitment_notice|default('') %}
+<div class="alert" role="alert" id="recruitment-notice"{% if not notice %} hidden{% endif %}>
+  <strong>Employer restrictions on AI use detected.</strong>
+  Read the original rules before using AI. Where prohibited, write your own application and do not submit generated content.
+  <blockquote>{{ notice }}</blockquote>
+  {% if notice_input %}
+  <label><input type="checkbox" name="policy_reviewed"> I have checked the rules and this use of AI is permitted.</label>
+  {% if comparing %}<a href="{{ app_root_path|default('') }}/">Open manual CV import</a>
+  {% else %}<button type="button" id="manual-cv">Write or paste my own CV without AI</button>{% endif %}
+  {% endif %}
+</div>
+{% if notice_input %}<textarea name="recruitment_notice" maxlength="3000" hidden>{{ notice }}</textarea>{% endif %}

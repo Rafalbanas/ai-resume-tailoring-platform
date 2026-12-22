@@ -85,7 +85,7 @@ class MockAIProvider(AIProvider):
                 ResumeExperience(
                     company=item.company,
                     title=item.title,
-                    dates=" – ".join(filter(None, [item.start, item.end])),
+                    dates=item.display_dates,
                     bullets=bullets,
                 )
             )

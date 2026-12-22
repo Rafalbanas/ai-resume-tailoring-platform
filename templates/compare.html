@@ -27,6 +27,7 @@
     <label>Company<input id="company" name="company" value="{{ (job.company if job else '') }}" maxlength="150" autocomplete="organization" placeholder="e.g. HSBC" required></label>
     <label>Role<input id="role" name="role" value="{{ (job.role if job else '') }}" maxlength="150" placeholder="e.g. Application Support Engineer" required></label>
   </div>
+  {% with notice_input=true, comparing=true %}{% include '_recruitment_notice.html' %}{% endwith %}
   <label>Job description<textarea id="job-description" name="job_description" minlength="30" maxlength="30000" placeholder="Paste the complete job description to compare both models…" required>{{ (job.job_description if job else '') }}</textarea></label>
   <div class="form-foot">
     <span>Runs on demand without affecting routine applications history.</span>
@@ -107,6 +108,9 @@
 
       {% if res.analysis.requirements %}
       <div class="compare-section">
+        {% if res.analysis.source_coverage %}<p>Qualification coverage: {{ res.analysis.source_coverage.assessed }} of {{ res.analysis.source_coverage.total }} passages assessed.</p>{% endif %}
+        {% if res.analysis.confirmation_required %}<h4>Requires user confirmation</h4>
+        <ul>{% for quote in res.analysis.confirmation_required %}<li>{{ quote }}</li>{% endfor %}</ul>{% endif %}
         <h4>Requirements & Evidence ({{ res.analysis.requirements|length }})</h4>
         {% if res.analysis.analysis_language != "en" %}<p class="muted">Original analysis — saved wording is preserved.</p>{% endif %}
         <div class="requirements-table">
@@ -125,7 +129,9 @@
             {% endif %}
             {% if req.evidence %}
             <div class="req-evidence">
-              <small><strong>Evidence:</strong> {{ req.evidence|join('; ') }}</small>
+              {% set evidence = res.analysis.match_evidence.get(req.name, req.evidence) %}
+              <small><strong>Evidence:</strong> {{ evidence[:3]|join('; ') }}</small>
+              {% if evidence|length > 3 %}<details><summary>Show {{ evidence|length - 3 }} more</summary>{{ evidence[3:]|join('; ') }}</details>{% endif %}
             </div>
             {% endif %}
             {% if req.required_level %}<small>Required level: {{ req.required_level }}</small>{% endif %}

@@ -139,3 +139,44 @@ async def test_coverage_errors_are_not_retried_as_schema_errors(profile):
     with pytest.raises(OllamaAnalysisError, match='Conflicting'):
         await indexed_interpretation(Provider(), inv)
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_context_recovery_feedback(profile):
+    inv = inventory(profile)
+    target = next(pid for pid, p in inv.passages.items() if p['text'].startswith('Experience'))
+    calls = []
+    payloads = []
+
+    class Provider:
+        async def _chat(self, model, prompt, payload, **kwargs):
+            calls.append(prompt)
+            payloads.append(payload)
+
+            if len(calls) == 1:
+                rows = [CompactAssessment(p=p['id'], k='context')
+                        for p in payload['passages']]
+                return CompactInterpretation(rows=rows)
+            else:
+                rows = []
+                for p in payload['passages']:
+                    if p['id'] == target:
+                        rows.append(CompactAssessment(p=p['id'], k='requirement', n='PhotonStack practice',
+                                                      s='missing', why='Not documented.'))
+                    else:
+                        rows.append(CompactAssessment(p=p['id'], k='context'))
+                return CompactInterpretation(rows=rows)
+
+    result = await indexed_interpretation(Provider(), inv)
+
+    assert target in calls[1]
+    assert 'context' in calls[1]
+    assert 'requirement' in calls[1] or 'competency' in calls[1]
+
+    assert len(payloads[1]['passages']) == 1
+    assert payloads[1]['passages'][0]['id'] == target
+
+    reqs = [r for r in result.requirements if r.name == 'PhotonStack practice']
+    assert len(reqs) == 1
+    assert len(result.source_context) == len(inv.passages) - 1
+    assert len(calls) == 2

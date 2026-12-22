@@ -141,5 +141,8 @@ def validate_manual_edit(validator, original, edited, job, *, allow_manual_skill
         result.resume.selected_interest_ids = [interests[name].id for name in edited.interests if name in interests]
     for section in ('education', 'certifications'):
         if getattr(edited, section) != getattr(checked, section):
-            audit(section)
+            if getattr(edited, section) != getattr(original, section):
+                reject(section, 'Changed details do not match the profile.', 'Confirm the record in your profile first.')
+            else:
+                audit(section)
     return result

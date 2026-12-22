@@ -175,7 +175,37 @@ def validate_layout(document) -> None:
                     raise ValueError("CV text overlaps another text element; export stopped.")
 
 
-def validate_pdf_output(data: bytes, profile: CandidateProfile) -> None:
+def check_reading_order(text: str, markup: str) -> None:
+    """Verify the PDF text stream independently of visual layout and PDF tags."""
+    import unicodedata
+
+    from bs4 import BeautifulSoup
+
+    def key(value):
+        return re.sub(r'\W+', '', unicodedata.normalize('NFKC', value).casefold())
+
+    stream = key(text)
+    dom = BeautifulSoup(markup, 'html.parser')
+    if dom.select_one('article.ats-classic'):
+        from app.services.pdf_date_audit import audit_date_association
+        pairs = [(head.h3.get_text(' ', strip=True), badge.get_text(' ', strip=True))
+                 for head in dom.select('main .entry-head') if head.h3 and (badge := head.find('span'))]
+        if audit_date_association(text, pairs):
+            raise ValueError('PDF extraction did not keep ATS dates next to their entries.')
+    # A sidebar can move to the end of the document when it overflows. Do
+    # not impose its visual y-order on the independent main reading stream.
+    cursor = 0
+    for node in dom.select('main h1, main h2, main h3, main li, main p, main .entry-head span'):
+        anchor = key(node.get_text(' ', strip=True))[:48]
+        if not anchor:
+            continue
+        position = stream.find(anchor, cursor)
+        if position < 0:
+            raise ValueError(f'PDF extraction order or missing text in {node.name}; review the layout before exporting.')
+        cursor = position + len(anchor)
+
+
+def validate_pdf_output(data: bytes, profile: CandidateProfile, *, markup: str = '') -> None:
     from io import BytesIO
 
     from pypdf import PdfReader
@@ -183,6 +213,8 @@ def validate_pdf_output(data: bytes, profile: CandidateProfile) -> None:
     if not reader.pages:
         raise ValueError("PDF has no pages.")
     text = " ".join(p.extract_text() or '' for p in reader.pages)
+    if markup:
+        check_reading_order(text, markup)
     def key(value):
         return re.sub(r"\W+", "", value).casefold()
     targets = {str(a.get_object().get('/A', {}).get('/URI', '')) for p in reader.pages for a in p.get('/Annots', [])}
