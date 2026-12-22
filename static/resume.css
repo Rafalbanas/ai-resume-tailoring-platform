@@ -122,3 +122,45 @@ body:has(>.modern-sidebar) .consent-footer{font-size:8pt;color:#526174}
 .ats-classic.layout-compact .entry-head{display:flex;align-items:baseline;gap:4mm}
 .ats-classic.layout-compact .entry-head h3{flex:1;min-width:0}
 .ats-classic.layout-compact .entry-head span{flex:0 0 auto;white-space:nowrap}
+
+/* Preserve body size; hierarchy and whitespace carry the visual emphasis. */
+.modern-sidebar .resume-main .candidate-name{font-size:20pt;font-weight:700;line-height:1.12;text-transform:none;color:#102b46}
+.modern-sidebar .resume-main h1{font-size:12pt;font-weight:500;line-height:1.25;color:#23647a}
+.modern-sidebar .resume-main header{border-bottom:.4mm solid #32758a;padding-bottom:2mm}
+.modern-sidebar .resume-main section>h2{font-size:9.5pt;letter-spacing:.055em;color:#17556b}
+.modern-sidebar .grouped-skills strong{display:block;color:#a8e4ed;margin-bottom:.6mm}
+.modern-sidebar .overflow-section .grouped-skills strong{color:#17556b}
+.modern-sidebar .grouped-skills li{border:0;line-height:1.32;padding:1.2mm 0;overflow-wrap:anywhere}
+.modern-sidebar .resume-sidebar{padding:9mm 6mm 5mm}
+.modern-sidebar .sidebar-section{margin-bottom:4mm}
+.modern-sidebar .portrait{margin-bottom:5mm}
+.modern-sidebar .contact-block p{margin-bottom:1.25mm}
+.modern-sidebar.layout-compact .resume-main{padding:7mm 9mm 0 8mm;line-height:1.23}
+.modern-sidebar.layout-compact .resume-main section>h2{margin-bottom:1.25mm;padding-bottom:.6mm}
+.modern-sidebar.layout-compact .resume-main section{margin-bottom:1.7mm}
+.modern-sidebar.layout-compact .entry-head{margin-bottom:.5mm}
+.modern-sidebar .earlier-role{break-inside:avoid}
+.modern-sidebar .portrait{width:39mm;height:39mm;border:none}
+.modern-sidebar .resume-main .candidate-name{font-size:23pt}
+.modern-sidebar .resume-main h1{font-size:12pt;font-weight:bold;color:#00766e}
+.modern-sidebar .resume-main header{border-bottom:none;padding-bottom:1mm}
+.modern-sidebar .resume-main section>h2{color:#006d65;border-color:#95b9b8;letter-spacing:.025em}
+.modern-sidebar .sidebar-section h2{color:#72e6d3}
+.modern-sidebar .resume-main li::marker{color:#00766e}
+.modern-sidebar .resume-main .earlier-role{line-height:1.28}
+.modern-sidebar .contact-block .contact-label{font-size:7.5pt}
+.ats-classic.layout-compact .resume-main section>h2{font-size:10.5pt;margin:0 0 1.3mm;padding-bottom:.5mm}
+.ats-classic.layout-compact .resume-main p{margin-bottom:.8mm}
+.ats-classic.layout-compact .resume-main li{margin-bottom:.45mm}
+.ats-classic.layout-compact .resume-main ul{margin-top:.5mm}
+.ats-classic.layout-compact .resume-main{line-height:1.2}
+.ats-classic.layout-compact .entry-head{margin-bottom:.4mm}
+.ats-classic.layout-compact .entry{break-inside:avoid}
+.ats-classic.layout-compact .resume-main section{margin-bottom:1.6mm}
+.ats-classic.layout-compact .resume-main header{margin-bottom:2mm;padding-bottom:1mm}
+.ats-classic.extended-history .resume-main li{margin-bottom:1.6mm;line-height:1.35}
+.ats-classic .ats-contact .contact-link-short{white-space:nowrap;overflow-wrap:normal}
+.ats-classic .entry-head,.ats-classic.layout-compact .entry-head{display:block}
+.ats-classic .entry-head h3{display:inline}
+.ats-classic .entry-head span:not(:empty)::before{content:" · "}
+.modern-sidebar .sidebar-section .contact-label{font-size:8pt}

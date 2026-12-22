@@ -1,6 +1,10 @@
+import re
+from calendar import month_abbr
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+
+_ONGOING = {"present", "current", "now", "obecnie"}
 
 
 class Personal(BaseModel):
@@ -24,6 +28,30 @@ class Experience(BaseModel):
     cv_fact_conditions: dict[str, list[str]] = Field(default_factory=dict)
     facts: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_current_flag(cls, value):
+        if isinstance(value, dict):
+            end = str(value.get("end") or "").strip().casefold()
+            if not end or end in _ONGOING:
+                # Legacy records encode current employment in the end marker;
+                # explicit false clears that marker, not a real end date.
+                ongoing = value.get("current", value.get("is_current", end in _ONGOING))
+                return {**value, "end": "Present" if ongoing is True else ""}
+        return value
+
+    @property
+    def ended(self) -> bool:
+        return bool(self.end.strip()) and self.end.strip().casefold() not in _ONGOING
+
+    @property
+    def display_dates(self) -> str:
+        def display(value):
+            match = re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?", value.strip())
+            return f"{month_abbr[int(match[2])]} {match[1]}" if match else value.strip()
+        return " – ".join(filter(None, [display(self.start), display(self.end) if self.ended
+                                        else ("Present" if self.end.strip() else "")]))
+
 
 class Education(BaseModel):
     institution: str
@@ -41,6 +69,8 @@ class Education(BaseModel):
 
 class Project(BaseModel):
     name: str
+    context: Literal["personal", "academic", "training", "professional", ""] = Field(
+        default="", exclude_if=lambda value: not value)
     description: str = ""
     technologies: list[str] = Field(default_factory=list)
     facts: list[str] = Field(default_factory=list)

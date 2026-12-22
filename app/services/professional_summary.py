@@ -106,6 +106,16 @@ def employment_scope_issue(value: str, entries, profile) -> bool:
     """
     if not profile.experience:
         return False
+    from app.services.employment_wording import unscoped_case
+    if unscoped_case(value, entries):
+        return True
+    for role in profile.experience:
+        if role.ended and role.company and any(
+                re.search(r"(?<!\w)" + re.escape(role.company) + r"(?!\w)", sentence, re.I)
+                and re.search(r"\b(?:currently|currently employed|now works|works at|works for|provides|providing ongoing)\b",
+                              sentence, re.I)
+                for sentence in re.split(r"[.!?;]", value)):
+            return True
     current = profile.experience[0]
     if current.end.casefold() not in {'present', 'current', 'now', 'obecnie'}:
         return False

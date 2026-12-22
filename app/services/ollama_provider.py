@@ -497,8 +497,11 @@ class OllamaProvider(AIProvider):
             # Final validation can canonicalize a model label. Resolve rejected
             # rows through their literal source too, not only the old model name.
             rejected_quotes = {
-                item.source_quote for item in [*validated.requirements, *validated.role_competencies]
-                if item.source_quote and any(issue.endswith(': ' + item.name + '.') for issue in rejected)
+                quote
+                for item in [*validated.requirements, *validated.role_competencies]
+                if any(issue.endswith(': ' + checked.name + '.')
+                       for checked in [item, *item.components] for issue in rejected)
+                for quote in [item.source_quote, *item.source_quotes] if quote
             }
             for item in [*validated.requirements, *validated.role_competencies]:
                 if item.source_quote in rejected_quotes:
@@ -508,12 +511,21 @@ class OllamaProvider(AIProvider):
                         'validated_status': str(item.status.value),
                         'retained_evidence_ids': [evidence_ids[sid] for sid in item.source_fact_ids if sid in evidence_ids],
                         'scope_feedback': item.reason,
+                        'components': [{
+                            'name': component.name,
+                            'validated_status': component.status.value,
+                            'retained_evidence_ids': [
+                                evidence_ids[sid] for sid in component.source_fact_ids if sid in evidence_ids
+                            ],
+                            'scope_feedback': component.reason,
+                        } for component in item.components],
                         'instruction': 'Reassess this literal condition. These are retained evidence pointers, not permission to strengthen the status or invent proficiency. Remove unrelated citations.',
                     })
             pending = [pid for pid, passage in inventory.passages.items()
                        if passage["text"] in missing_quotes | rejected_quotes or any(
                            issue.endswith(': ' + passage["text"]) for issue in rejected)
-                       or any(r.p == pid and r.n and r.n in issue for r in rows for issue in rejected)]
+                        or any(r.p == pid and checked.n and issue.endswith(': ' + checked.n + '.')
+                               for r in rows for checked in [r, *r.c] for issue in rejected)]
             if not pending or recovery_calls >= self.analysis_recovery_calls:
                 if pending:
                     raise coverage_error('Ollama analysis failed source coverage validation; incomplete analysis — review required.', pending)

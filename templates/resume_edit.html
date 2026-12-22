@@ -13,6 +13,13 @@
 {% if existing_warnings %}<section class="card"><h2>Existing document — source review</h2><p>These issues concern saved content. Removing an optional item does not approve these claims or rewrite the other sections.</p><ul>{% for warning in existing_warnings %}<li>{{ warning }}</li>{% endfor %}</ul></section>{% endif %}
 <form class="job-form resume-edit-form" action="{{ app_root_path|default('') }}/edit/{{ slug }}" method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <details><summary>Section visibility</summary>
+    <p>Hide sections in every export without deleting their text. Uncheck to restore them.</p>
+    <input type="hidden" name="section_visibility" value="edit">
+    {% for section in ['summary','skills','learning','languages','experience','education','projects','certifications','interests'] %}
+    <label><input type="checkbox" name="hide_{{ section }}"{% if section in resume.excluded_sections %} checked{% endif %}> Hide {{ section }}</label>
+    {% endfor %}
+  </details>
   <label>Headline <small>{% if lock_level > 0 %}Built from the confirmed occupation and verified skills{% else %}Manual editing enabled for this CV{% endif %}</small><input name="headline" maxlength="140" {% if lock_level > 0 %}readonly{% endif %} value="{{ resume.headline }}"></label>
   <p class="muted">{% if lock_level > 0 %}Automatic export accepts source-backed wording. Unsupported edits are returned for review without overwriting your saved CV. {% else %}Truth Lock is off. Save your own wording and skill names; review their accuracy before sending. Professional summary confirmation and export formatting checks still apply.{% endif %} ATS Classic preserves text across pages; the sidebar can require shortening.</p>
   <label>Professional summary<textarea name="professional_summary" maxlength="1100" required>{{ resume.professional_summary }}</textarea></label>

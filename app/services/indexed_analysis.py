@@ -1,4 +1,6 @@
 """Provider-neutral job coverage using literal passage IDs, never parser categories."""
+import json
+
 from app.services.ai_provider import ProviderResponseError
 from app.services.ollama_analysis import COMPACT_PROMPT, CompactInterpretation, OllamaAnalysisError, needs_assessment
 
@@ -72,7 +74,24 @@ async def indexed_interpretation(provider, inventory, *, validation_feedback=Non
             pending = [pid for pid in pending if pid not in covered]
             if not pending:
                 return inventory.expand(rows)
-            error_message = f'Analysis left {len(pending)} source passages unassessed'
+            rejected_categories = {row.p: row.k for row in verified if row.p not in covered}
+            feedback = [
+                {
+                    'passage_id': pid,
+                    'returned_category': rejected_categories.get(pid, 'omitted'),
+                    'instruction': (
+                        'This candidate condition needs a requirement or competency assessment, '
+                        'not context or responsibility. Use missing with no evidence if unconfirmed.'
+                        if pid in rejected_categories else
+                        'Return an assessment for this omitted passage ID using its source meaning.'
+                    ),
+                }
+                for pid in pending
+            ]
+            error_message = (
+                f'Analysis left {len(pending)} source passages unassessed: '
+                + json.dumps(feedback, ensure_ascii=False)
+            )
         except (ProviderResponseError, OllamaAnalysisError) as exc:
             if isinstance(exc, OllamaAnalysisError) and exc.kind not in {'schema', 'invalid_json'}:
                 raise

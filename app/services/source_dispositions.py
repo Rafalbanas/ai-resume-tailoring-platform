@@ -131,6 +131,8 @@ def section_assessment_required(passage) -> bool:
         return False
     return bool(re.match(
         r'^(?:sumiennoś\w*|rzetelnoś\w*|elastycznoś\w*|otwartoś\w*|innowacyjn\w*\s+podejści\w*|'
+        r'exceptional academic|undergraduate degree|confidence to|track record of|appreciative of|'
+        r'result.oriented|active contribution|'
         r'własne\s+projekty|background\b|analytical\s+mindset\b|'
         r'(?:the\s+)?desire\s+to\s+learn\b|(?:a\s+)?structured\s+approach\b|'
         r'passion\s+for\s+innovation\b|'
@@ -175,7 +177,10 @@ def explicit_skill_condition(text: str) -> bool:
 
 
 def source_heading(text: str) -> bool:
+    from app.services.job_sections import EXTRA_HEADINGS
     line = clean_source_line(text)
+    if line.rstrip(':').strip().casefold() in EXTRA_HEADINGS:
+        return True
     return any(pattern.fullmatch(line.rstrip(':').strip())
                for pattern in [MANDATORY, NEEDED, QUALIFICATION_HEADING, PREFERRED,
                                DUTY, ORG, STACK, END, *CONTEXT_HEADINGS.values()])

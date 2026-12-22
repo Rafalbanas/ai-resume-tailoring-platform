@@ -1,5 +1,7 @@
 """Select concise, cited content for new CVs; never rewrite manual edits."""
+import re
 from copy import deepcopy
+from functools import cache
 
 from app.services.content_quality import deduplicate_bullets, evidence_specificity, high_value_detail
 from app.services.fact_catalog import normalized_tokens
@@ -41,9 +43,28 @@ def prefer_one_page(resume, validator, job_text, fits, *, known_overflow=False):
     def role_relevant(text):
         return bool(focus.score(text) or normalized_tokens(text) & terms)
 
-    def utility(text, ids):
-        return (priority(ids), focus.score(text), min(len(normalized_tokens(text) & terms), 4),
-                evidence_specificity(text))
+    from app.services.resume_editorial import repeats_summary
+    from app.services.role_focus import role_family, role_focus_score, skill_focus_score, support_requirement_matches
+    support = role_family(job_text) == 'support'
+
+    def utility(text, ids, *, focus_text=None):
+        return (max((validator.fact_priorities.get(i, 0) for i in ids), default=0),
+                max(focus.score(text), role_focus_score(focus_text or text, job_text)),
+                min(len(normalized_tokens(text) & terms), 4), evidence_specificity(text))
+
+    @cache
+    def skill_rank(wording):
+        skill = validator.skills_bank.find(wording) if validator.skills_bank else None
+        ids = [f'skill:{skill.id}'] if skill else []
+        direct = validator.skills_bank.mentioned(skill, job_text) if skill else bool(normalized_tokens(wording) & terms)
+        # A shared project citation is not evidence that every tool from it
+        # has the same relevance. Use the tool's verified aliases for focus.
+        score = utility(wording, ids, focus_text=' '.join(validator.skills_bank.aliases_for(skill)) if skill else None)
+        if skill:
+            score = (score[0], skill_focus_score(skill.name, ' '.join(validator.skills_bank.aliases_for(skill)), job_text), score[2])
+        return skill, ids, direct, score
+
+    original_ranks = {s: skill_rank(s)[3] for s in draft.core_skills}
 
     if not known_overflow and fits(draft):
         return draft, actions
@@ -59,35 +80,51 @@ def prefer_one_page(resume, validator, job_text, fits, *, known_overflow=False):
                         priority(bullet.source_fact_ids) or role_relevant(bullet.text))
                     if focus.duties and focus.professional_required and bullet is lead and role_relevant(bullet.text):
                         important = True
-                    if not important and not protected.intersection(bullet.source_fact_ids):
-                        options.append((utility(bullet.text, bullet.source_fact_ids), -i, 'bullet', i, j))
+                    if important:
+                        continue
+                    repeated = (bool(set(bullet.source_fact_ids) & set(draft.summary_source_fact_ids))
+                                and repeats_summary(draft.professional_summary, bullet.text))
+                    if support and not repeated and support_requirement_matches(bullet.text, job_text.partition('\n')[2]):
+                        continue  # Keep relevant employment, even if it takes another page.
+                    if not protected.intersection(bullet.source_fact_ids):
+                        options.append((((-.25, 0, 0) if repeated else utility(bullet.text, bullet.source_fact_ids)), -i, 'bullet', i, j))
         # Keep the strongest relevant project intact; it may be the only
         # evidence for a career transition. An unrelated first project is not
         # more important than relevant commercial duties merely by being first.
         first_utility = (utility(draft.projects[0].description, draft.projects[0].source_fact_ids)
-                         if draft.projects else (0, 0, 0, 0))
+                         if draft.projects else (0, 0, 0))
         keep_first = first_utility[0] > 0 or first_utility[1] > 0 or first_utility[2] >= 2
         start = 1 if keep_first else 0
         for i, project in enumerate(draft.projects[start:], start=start):
             if not protected.intersection(project.source_fact_ids):
                 options.append((utility(project.description, project.source_fact_ids), -i, 'project', i, 0))
-        # Remove only non-matching lower-priority entries, never a required
-        # skill or its Basic/Junior qualifier. An unrelated item does not
-        # become important merely because there are fewer than ten skills.
+        # A short list can still include irrelevant padding. Keep relevant
+        # items and their qualifiers, not an arbitrary minimum count.
         if draft.core_skills:
             for i, wording in enumerate(draft.core_skills):
-                skill = validator.skills_bank.find(wording) if validator.skills_bank else None
-                ids = ([f'skill:{skill.id}', *(
+                skill, ids, direct, score = skill_rank(wording)
+                if len(draft.core_skills) <= 10 and (score[0] or score[1] or score[2]):
+                    continue
+                ids = ([*ids, *(
                     entry.source_id if (entry := validator.catalog.get(e.source_id)) else e.source_id
                     for e in skill.evidence)] if skill else [])
-                direct = (validator.skills_bank.mentioned(skill, job_text) if skill else
-                          bool(normalized_tokens(wording) & terms))
-                if not direct and not protected.intersection(ids):
-                    options.append((utility(wording, ids), -i, 'skill', i, 0))
+                if (not direct and not protected.intersection(ids)
+                        and (not validator.skills_bank or score <= min(original_ranks[s] for s in draft.core_skills))):
+                    options.append((score, -i, 'skill', i, 0))
         if draft.interests:
-            options.append(((-1, -1, -1, -1), 0, 'interests', 0, 0))
+            options.append(((-1, -1, -1), 0, 'interests', 0, 0))
+        if any(re.search(r'\b(?:bachelor|master|BSc|MSc|licencjat|magister)\b', e.qualification, re.I)
+               for e in draft.education):
+            for i, education in enumerate(draft.education):
+                if (re.search(r'\b(?:high school|secondary school|technical school|liceum|technikum)\b',
+                              education.institution + ' ' + education.qualification, re.I)
+                        and not protected.intersection(education.source_fact_ids)
+                        and not normalized_tokens(education.qualification) & terms):
+                    options.append(((-.5, 0, 0), -i, 'education', i, 0))
         if not options:
             break
+        if support:
+            options = [option for option in options if option[2] != 'bullet' or option[0][0] < 0] or options
         _, _, kind, i, j = min(options)
         if kind == 'bullet':
             owner = draft.experience[i]
@@ -98,10 +135,14 @@ def prefer_one_page(resume, validator, job_text, fits, *, known_overflow=False):
             actions.append(f'Preferred one-page selection: omitted lower-priority project {project.name}.')
         elif kind == 'skill':
             original_count = len(draft.core_skills)
+            omitted = draft.core_skills[i]
             draft.core_skills.pop(i)
             if len(draft.selected_skill_ids) == original_count:
                 draft.selected_skill_ids.pop(i)
-            actions.append('Preferred one-page selection: omitted an unrelated lower-priority skill.')
+            actions.append(f'Preferred one-page selection: omitted lower-priority skill {omitted}.')
+        elif kind == 'education':
+            draft.education.pop(i)
+            actions.append('Preferred one-page selection: omitted an unrelated secondary-school entry.')
         else:
             draft.interests = []
             draft.selected_interest_ids = []

@@ -103,11 +103,23 @@ class JobExtractorService:
         candidate.deadline_conflict = len(dates) > 1 or (matching and structured.deadline_conflict)
         candidate.offer_valid_until = next(iter(dates)) if len(dates) == 1 and not candidate.deadline_conflict else None
 
-    def _result(self, candidate: ExtractionCandidate, source: str, method: str) -> JobExtraction:
+    def _result(self, candidate: ExtractionCandidate, source: str, method: str, *, page_html='', pasted='') -> JobExtraction:
+        from bs4 import BeautifulSoup
+
         from app.services.offer_salary import extract_offer_salary
+        from app.services.recruitment_ai import ai_restrictions
+        # Application declarations often live outside the job description.
+        # Keep them out of the model's evidence and qualification scoring.
+        blocks = [candidate.job_description, pasted]
+        if page_html:
+            soup = BeautifulSoup(page_html, 'html.parser')
+            blocks.extend(node.get_text(' ', strip=True) for node in soup.select(
+                'label, legend, p, li, [role="checkbox"], form small, form .description'))
+        notice = '\n'.join(ai_restrictions('\n'.join(blocks)))[:3000]
         if candidate.ambiguous or len(candidate.role) > 150 or len(candidate.company) > 150 or len(candidate.job_description) > self.max_description_chars:
-            return JobExtraction(source=source, extraction_method="manual_required")
+            return JobExtraction(source=source, extraction_method="manual_required", recruitment_notice=notice)
         return JobExtraction(
+            recruitment_notice=notice,
             company=candidate.company[:150],
             role=candidate.role[:150],
             job_description=candidate.job_description[: self.max_description_chars],
@@ -143,7 +155,7 @@ class JobExtractorService:
             source = page.url
             candidate, method = self._extract_html(page.url, page.html)
             if candidate.usable or candidate.ambiguous:
-                return self._result(candidate, source, method)
+                return self._result(candidate, source, method, page_html=page.html)
         except UnsafeUrlError:
             return JobExtraction(source=url, extraction_method="manual_required", failure_reason="unsafe_url")
         except UnsupportedBrowserError:
@@ -166,7 +178,7 @@ class JobExtractorService:
                     failure_reason = "description_unavailable"
                 candidate, _ = self._extract_html(page.url, page.html)
                 if candidate.usable or candidate.ambiguous:
-                    return self._result(candidate, source, "playwright")
+                    return self._result(candidate, source, "playwright", page_html=page.html)
             except UnsupportedBrowserError:
                 failure_reason = "unsupported_browser"
             except (UnsafeUrlError, BrowserRenderError):

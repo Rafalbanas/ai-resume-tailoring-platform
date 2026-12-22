@@ -30,7 +30,7 @@ class BatchRequest(BaseModel):
     ollama_model: str = Field(default='', max_length=200)
     ollama_context: Literal[32768, 65536, 98304, 131072] = 65536
     gemini_model: str = Field(default='', max_length=100, pattern=r'^[A-Za-z0-9._-]*$')
-    template_name: Literal['modern_sidebar', 'ats_classic'] = 'ats_classic'
+    template_name: Literal['modern_sidebar', 'ats_classic'] = 'modern_sidebar'
     tailoring_level: float = Field(default=0.0, ge=0.0, le=1.0, allow_inf_nan=False)
     export: bool = True
     allow_fallback: StrictBool = False

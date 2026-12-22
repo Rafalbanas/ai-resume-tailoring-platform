@@ -5,6 +5,24 @@ from dataclasses import dataclass
 from app.services.fact_catalog import normalized_tokens
 
 
+def support_topics(text):
+    topics = (r"\b(?:L2|Tier\s*2)\b|drug\w* lini", r"network|sieci|TCP/IP|DNS|DHCP|VPN",
+              r"\bWindows\b", r"Active Directory|\bAD\b", r"Microsoft 365|\bM365\b",
+              r"\bLinux\w*|\bSSH\b|systemd", r"document|dokument", r"diagnos|troubleshoot",
+              r"escalat|eskalac", r"\bSQL\b|\bT-SQL\b", r"\blogs?\b", r"\bAPI\b",
+              r"\bincidents?\b|\bincydent\w*")
+    return {topic for topic in topics if re.search(topic, text, re.I)}
+
+
+def support_requirement_matches(fact, posting):
+    """Match support concepts on BOTH sides, including common Polish job terms."""
+    return len(support_topics(fact) & support_topics(posting))
+
+
+def targeted_support(role, posting):
+    return role_family(role) == 'support' and len(support_topics(posting)) >= 3
+
+
 def role_family(role):
     """Classify only the target title, never incidental tools in the posting."""
     title = role.splitlines()[0] if role.splitlines() else role
@@ -12,17 +30,19 @@ def role_family(role):
         return 'support'
     if re.search(r'data scientist|machine learning|\bML engineer\b', title, re.I):
         return 'data_science'
-    if re.search(r'data engineer|inżynier\w* danych', title, re.I):
+    if re.search(r'data (?:quality )?engineer|inżynier\w* danych', title, re.I):
         return 'data_engineering'
+    if re.search(r'\bnetwork (?:engineer|administrator|specialist)\b|(?:inżynier|administrator) sieci', title, re.I):
+        return 'networking'
     if re.search(r'\b(?:AI|LLM|GenAI)\b|sztuczn\w* inteligenc', title, re.I):
         return 'ai'
     if re.search(r'automation|automatyzac', title, re.I):
         return 'automation'
-    if re.search(r'forward.deployed engineer|software (?:engineer|developer)|backend (?:engineer|developer)', title, re.I):
+    if re.search(r'forward.deployed engineer|(?:python|software|backend) (?:engineer|developer)', title, re.I):
         return 'software'
     if re.search(r'\b(?:DevOps|SRE|Site Reliability Engineer|Platform Engineer|Infrastructure Engineer)\b', title, re.I):
         return 'devops'
-    if re.search(r'\b(?:(?:systems?|Linux|Windows) administrator|administrator(?: IT| systemów| systemow))\b', title, re.I):
+    if re.search(r'\b(?:(?:systems?|Linux|Windows|IT) administrator|administrator(?: IT| systemów| systemow))\b', title, re.I):
         return 'system_administration'
     return 'other'
 
@@ -51,6 +71,9 @@ def role_focus_score(text, role):
                     (r'\btests?\b|CI/CD|GitHub Actions', 1),
                     (r'\bdeploy\w*\b|Docker', 1)]
         return sum(weight for pattern, weight in weighted if re.search(pattern, text, re.I))
+    elif family == 'networking':
+        patterns = [r'\b(?:VPN|VLAN|DNS|DHCP|TCP/IP|NAT)\b', r'\b(?:MikroTik|FortiGate|Wireshark|firewall\w*)\b',
+                    r'\b(?:network\w*|routing|switch\w*|packet\w*|sieci\w*)\b']
     elif family == 'devops':
         patterns = [r'\b(?:Linux|Unix)\b', r'\b(?:Docker|Kubernetes|containers?)\b', r'CI/CD|\bGitLab\b|GitHub Actions',
                     r'\b(?:Bash|Python)\b|automat\w*|skrypt\w*', r'monitor\w*|\b(?:Prometheus|Grafana)\b', r'\b(?:networks?|networking|DNS)\b|TCP/IP|sieci']
@@ -207,3 +230,12 @@ def target_focus(title, description='', analysis=None):
         for line in must)
     return TargetFocus(title, family, families, weights, frozenset(normalized_tokens(text) - _GENERIC_TERMS),
                        duties, evidence_led, professional_required)
+def skill_focus_score(label, aliases, role):
+    """Rank the scoped skill, not an incidental language inside a library name."""
+    focus = role_focus_score(aliases, role)
+    if role_family(role) == 'devops':
+        if re.search(r'\b(?:Bash|shell scripting|POSIX shell)\b', label, re.I):
+            return focus + 2
+        if re.search(r'\b(?:DOCX|PDF|document generation)\b', label, re.I):
+            return role_focus_score(re.sub(r'\bPython\b', '', label, flags=re.I), role)
+    return focus

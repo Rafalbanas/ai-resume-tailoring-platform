@@ -148,6 +148,8 @@ class AnalysisInventory:
         from app.services.source_dispositions import known_source_context
         layout = normalize_source_layout(job.job_description)
         units, headings = extract_sections(layout)
+        from app.services.qualification_groups import threshold_lists
+        list_items = {q for _, _, _, following in threshold_lists(units) for q in following}
         passages = {}
         heading_keys = {clean_source_line(h).rstrip(':').strip() for h in headings}
         current_section = ''
@@ -173,6 +175,8 @@ class AnalysisInventory:
             passages[f"P{len(passages) + 1}"] = {
                 "text": related[0].quote if related else text,
                 "hints": hints,
+                **({'assessment_required': True} if cleaned in list_items and
+                   set(hints) & {'mandatory', 'preferred', 'nice_to_have'} else {}),
                 "section": section,
                 # Keyword lists are presentation metadata, not qualifications.
                 # Explicit candidate conditions still override this hint below.
@@ -422,8 +426,8 @@ class AnalysisInventory:
                 row['properties']['n'] = {'type': 'string', 'enum': [label]}
                 row['properties']['s'] = {'type': 'string', 'enum': ['missing']}
                 row['properties']['why'] = {'type': 'string', 'enum': [AVAILABILITY_REASON]}
-                for field in ('f', 'c'):
-                    row['properties'][field]['maxItems'] = 0
+                for evidence_field in ('f', 'c'):
+                    row['properties'][evidence_field]['maxItems'] = 0
                 definitions[availability_kind] = row
                 kind = availability_kind
             elif assessable and len(passage['text']) <= 120 and re.search(r'\b(?:IT support|ticketing systems?|support tickets?)\b', passage['text'], re.I):
@@ -665,6 +669,7 @@ def needs_assessment(passage):
     """Detect candidate capability passages left as context, not infer their status."""
     import re
 
+    from app.services.job_sections import PERSONAL_CONDITION
     from app.services.source_dispositions import (
         employer_offer_context,
         english_candidate_condition,
@@ -673,6 +678,11 @@ def needs_assessment(passage):
         section_assessment_required,
         source_heading,
     )
+    hints = set(passage.get('hints', []))
+    if 'employment' in hints and PERSONAL_CONDITION.search(passage['text']):
+        return False
+    if 'responsibility' in hints and re.match(r'^Understanding\b.*\bto be able to\b', passage['text'], re.I):
+        return False
     if source_heading(passage['text']):
         return False
     if employer_offer_context(passage['text']):
@@ -746,7 +756,8 @@ def needs_responsibility(passage):
     import re
 
     return 'responsibility' in passage.get('hints', []) and bool(re.match(
-        r'^(?:analy[sz]ing|designing|building|creating|developing|ensuring|monitoring|documenting|configuring|'
+        r'^(?:working|being available|acting|contributing|drafting|prioriti[sz]ing|keeping|understanding|maintaining|identifying|participating|'
+        r'analy[sz]ing|designing|building|creating|developing|ensuring|monitoring|documenting|configuring|'
         r'administer|support|perform|troubleshoot|create|maintain|work|monitor|manage|ensure|develop|implement|participate|provide|monitorowanie|replikowanie|identyfikowanie|współpraca|weryfikacja|tworzenie|udział|projektowanie|budowanie|wdrażanie|rozwijanie|zapewnianie|uczestniczenie|przyjmowanie|obsługiwanie|reagowanie|wspieranie|poszukiwanie|przygotowywanie)\b',
         condition_text(passage), re.I)) and not needs_assessment(passage)
 

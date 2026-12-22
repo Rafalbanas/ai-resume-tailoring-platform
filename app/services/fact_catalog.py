@@ -71,8 +71,12 @@ class FactCatalog:
             self.entries[legacy_id] = entry
 
     def _build(self) -> None:
+        from app.services.employment_wording import historical_action
         for index, fact in enumerate(self.profile.summary_facts):
-            self._add(FactEntry(f"summary:{_digest(fact)}", "summary", fact), f"summary:{index}")
+            owners = [role for role in self.profile.experience if role.company.strip()
+                      and re.search(r"(?<!\w)" + re.escape(role.company) + r"(?!\w)", fact, re.I)]
+            wording = historical_action(fact) if owners and all(role.ended for role in owners) else fact
+            self._add(FactEntry(f"summary:{_digest(fact)}", "summary", wording), f"summary:{index}")
         for values in self.profile.skills.values():
             for skill in values:
                 self._add(FactEntry(f"skill:{_digest(skill)}", "skill", skill))
@@ -83,7 +87,7 @@ class FactCatalog:
                     FactEntry(
                         f"experience:{owner}:fact:{_digest(fact)}",
                         "experience",
-                        fact,
+                        historical_action(fact) if experience.ended else fact,
                         index,
                         f"{experience.title} — {experience.company}",
                     ),

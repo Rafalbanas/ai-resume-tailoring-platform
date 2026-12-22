@@ -485,6 +485,34 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  const policyForm = document.getElementById("job-form") || document.getElementById("compare-form");
+  if (policyForm) {
+    const description = policyForm.querySelector("#job-description");
+    const notice = document.getElementById("recruitment-notice");
+    const consent = policyForm.querySelector('[name="policy_reviewed"]');
+    const pastedPolicy = () => description.value.split(/\r?\n/).filter(line =>
+      /\b(AI|ChatGPT|artificial intelligence)\b|sztuczn\S* inteligenc/i.test(line) &&
+      /(?:do not|don['’]t|must not|cannot|may not|never) use|no AI(?: tools?)? allowed|not (permitted|allowed|accepted)|prohibited|forbidden|disqualif|only (permitted|allowed)|must disclose|zabronion|niedozwolon|zakaz (używania|korzystania)|nie (używaj|korzystaj)|dyskwalifik/i.test(line)
+    ).join("\n");
+    function checkNotice() {
+      if (!notice || !consent) return;
+      const manual = policyForm.querySelector("#cv-workflow")?.value === "custom";
+      const text = policyForm.querySelector('[name="recruitment_notice"]').value || pastedPolicy();
+      notice.hidden = manual || !text;
+      notice.querySelector("blockquote").textContent = text;
+    }
+    description.addEventListener("input", () => { if (consent) consent.checked = false; checkNotice(); });
+    policyForm.querySelector("#cv-workflow")?.addEventListener("change", checkNotice);
+    policyForm.addEventListener("submit", event => {
+      checkNotice();
+      if (notice && !notice.hidden && consent && !consent.checked) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        consent.focus();
+      }
+    }, true);
+    checkNotice();
+  }
   const form = document.getElementById("job-form");
   if (!form) return;
 
@@ -536,6 +564,12 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   workflow?.addEventListener("change", refreshWorkflow);
   customSource?.addEventListener("change", refreshWorkflow);
+  document.getElementById("manual-cv")?.addEventListener("click", () => {
+    workflow.value = "custom";
+    customSource.value = "paste";
+    workflow.dispatchEvent(new Event("change"));
+    document.getElementById("pasted-cv").focus();
+  });
   if (workflow) refreshWorkflow();
 
   async function jobRequest(url, options, timeout) {
@@ -558,6 +592,17 @@ document.addEventListener("DOMContentLoaded", () => {
     status.textContent = message;
     status.className = `fetch-status ${kind}`.trim();
   }
+
+  function showRecruitmentNotice(text) {
+    const box = document.getElementById("recruitment-notice");
+    const field = form.querySelector('[name="recruitment_notice"]');
+    if (!box || !field) return;
+    field.value = text || "";
+    form.querySelector('[name="policy_reviewed"]').checked = false;
+    box.querySelector("blockquote").textContent = field.value;
+    box.hidden = !field.value;
+  }
+  urlInput?.addEventListener("input", () => showRecruitmentNotice(""));
 
   function fieldsAreComplete() {
     if (isPaste()) return document.getElementById("pasted-cv").value.trim().length > 0 || document.getElementById("cv-file").files.length > 0;
@@ -598,6 +643,7 @@ document.addEventListener("DOMContentLoaded", () => {
         body: JSON.stringify({url}),
       }, 60000);
       if (result.extraction_method === "manual_required" || !result.job_description) {
+        if (result.recruitment_notice) showRecruitmentNotice(result.recruitment_notice);
         fillDeadline(result);
         if (result.company || result.role) {
           if (companyInput.value === beforeFetch[0] && !beforeFetch[0].trim()) companyInput.value = result.company || "";
@@ -615,6 +661,7 @@ document.addEventListener("DOMContentLoaded", () => {
       companyInput.value = result.company || "";
       roleInput.value = result.role || "";
       descriptionInput.value = result.job_description;
+      showRecruitmentNotice(result.recruitment_notice);
       fillDeadline(result);
       setStatus("Job details fetched. Review and edit them before analysis.", "success");
       return fieldsAreComplete();
@@ -658,6 +705,7 @@ document.addEventListener("DOMContentLoaded", () => {
       companyInput.value = original[0] || result.company || "";
       roleInput.value = original[1] || result.role || "";
       descriptionInput.value = result.job_description;
+      if (result.recruitment_notice) showRecruitmentNotice(result.recruitment_notice);
       fillDeadline(result);
       setStatus("Offer cleaned. Review requirements, preferences and employment conditions before analysis.", "success");
     } catch (_) {
@@ -679,7 +727,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     if (!isCustom() && !fieldsAreComplete() && urlInput.value.trim()) {
       const ready = await fetchJob();
-      if (ready) form.requestSubmit();
+      if (ready && !form.querySelector('[name="recruitment_notice"]')?.value) form.requestSubmit();
       return;
     }
     if (!fieldsAreComplete()) {

@@ -41,7 +41,8 @@ async def _load_job_fields(state, url, search):
     if extracted.extraction_method == 'manual_required':
         return {'offer_valid_until': expiry}, extracted.failure_reason or 'description_unavailable'
     return {'company': extracted.company or 'Unknown company', 'role': extracted.role or 'Job offer',
-            'job_url': url, 'job_description': extracted.job_description, 'offer_valid_until': expiry}, None
+            'job_url': url, 'job_description': extracted.job_description,
+            'recruitment_notice': getattr(extracted, 'recruitment_notice', ''), 'offer_valid_until': expiry}, None
 
 
 async def run_batch(manager, task, state):
@@ -79,6 +80,9 @@ async def run_batch(manager, task, state):
                                 error=str(import_error))
                     continue
                 job = JobRequest(**fields, tailoring_level=spec.tailoring_level)
+                if job.recruitment_notice:
+                    item.update(status='manual_required', error='AI restrictions: review the application rules manually.')
+                    continue
                 child = TaskRecord(task_id=uuid4().hex, kind=TaskKind.TAILOR,
                     idempotency_key=f'batch:{task.task_id}:{index}', status=TaskStatus.RUNNING,
                     created_at=now(), started_at=now(), keep_history=True,

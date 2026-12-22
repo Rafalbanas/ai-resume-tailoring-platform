@@ -27,6 +27,7 @@ def test_project_uses_other_relevant_source_fact_instead_of_repeating_summary(pr
     validator = FactValidator(profile, review_key='secret')
     checked = validator.validate(resume, job).resume
     assert checked.professional_summary == text
+    assert summary_contains_clause(checked.professional_summary, first)
     assert checked.projects[0].description == second
     assert checked.projects[0].source_fact_ids == [ids[1]]
     again = validator.validate(checked, job).resume

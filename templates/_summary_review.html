@@ -5,6 +5,9 @@
     {% elif summary_review.model_reviewed %}Reviewed by AI. Your confirmation is still required.
     {% else %}Your confirmation is required.{% endif %}</p>
   <blockquote>{{ summary_review.text }}</blockquote>
+  {% if summary_review.unsupported_metrics %}
+  <p role="alert">Export blocked: the cited facts do not support these figures: {{ summary_review.unsupported_metrics|join(', ') }}. Correct the text or update the profile evidence.</p>
+  {% endif %}
   <details{% if summary_review.required %} open{% endif %}><summary>Source facts</summary>
     <ul>{% for source in summary_review.sources %}<li>{{ source.text }}{% if source.owner_name %} <small>— {{ source.owner_name }}</small>{% endif %}</li>
       {% else %}<li>No valid source citations. Check your profile before confirming.</li>{% endfor %}</ul>

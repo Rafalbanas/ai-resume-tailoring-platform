@@ -358,6 +358,12 @@ class TaskManager:
                         'batch': BatchRequest.model_validate(existing.payload['batch']).model_dump(mode='json')}
                     incoming_payload = {**payload,
                         'batch': BatchRequest.model_validate(payload['batch']).model_dump(mode='json')}
+                    # Previously the implicit default was serialized as ATS
+                    # with no marker. Reuse that result on an implicit retry.
+                    if 'default_layout' not in existing_payload:
+                        implicit = incoming_payload.pop('default_layout', False)
+                        if implicit and existing_payload['batch']['template_name'] == 'ats_classic':
+                            incoming_payload['batch']['template_name'] = 'ats_classic'
                 if existing.kind != kind or existing_payload != incoming_payload:
                     raise HTTPException(409, 'Idempotency-Key already belongs to a different request')
                 return existing

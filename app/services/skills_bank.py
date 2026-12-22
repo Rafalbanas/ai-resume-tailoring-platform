@@ -138,7 +138,7 @@ class SkillsBank:
         for skill in self.skills:
             if raw_key in {_normal(item) for item in skill.aliases}:
                 return skill
-            if skill.cv_wording and raw_key == _normal(skill.cv_wording):
+            if skill.cv_wording and raw_key in {_normal(skill.cv_wording), _normal(self.wording(skill))}:
                 return skill
 
         stripped = value
@@ -184,6 +184,12 @@ class SkillsBank:
         return labels
 
     def wording(self, skill: VerifiedSkill) -> str:
+        if (skill.name.casefold() == "linux" and skill.level in {"hands_on", "intermediate"}
+                and skill.cv_wording.casefold().removeprefix('hands-on ') in {"linux administration", "linux troubleshooting"}
+                and any({"linux", "ssh", "systemd", "logs"} <= normalized_tokens(entry.text)
+                        and not re.search(r"\b(?:not?|without|learning|planned)\b", entry.text, re.I)
+                        for entry in self.catalog.prompt_entries if entry.kind in {"summary", "experience", "project"})):
+            return skill.cv_wording.removeprefix("Hands-on ") + " (SSH, systemd, logs)"
         if skill.cv_wording:
             dangerous = re.search(r"\b(?:expert|advanced|senior|fluent|native)\b|\d+", skill.cv_wording, re.I)
             if not dangerous or skill.cv_wording.casefold() == skill.name.casefold():
@@ -198,7 +204,7 @@ class SkillsBank:
 
     def select_for_job(
         self, requested_ids: list[str], job_text: str, *, minimum: int = 0, maximum: int = 16,
-        requested_only: bool = False, tailoring_level: float = 0, source_units=None
+        requested_only: bool = False, tailoring_level: float = 0, source_units=None, priority_ids: set[str] | None = None
     ) -> list[VerifiedSkill]:
         if maximum <= 0:
             return []
@@ -210,7 +216,25 @@ class SkillsBank:
         structured = not requested_only and source_units is not None
         source_scores = {s.id: calculate_skill_relevance(self.aliases_for(s), source_units or []) for s in eligible} if structured else {}
         if structured:
-            eligible = [s for s in eligible if source_scores[s.id] > 0]
+            # Related practical tools may support a combination of duties.
+            # They keep zero posting priority: never credit an inferred match
+            # or substitute an adjacent tool for an explicit requirement.
+            from app.services.skill_relevance import CATEGORY_PRIORITY
+            duties = ' '.join(' '.join(u.name.split()) for u in source_units if CATEGORY_PRIORITY.get(u.category))
+            def complements(skill):
+                if tailoring_level or priority_ids is None:
+                    return False
+                return any(re.search(tool, skill.name, re.I) and re.search(context, duties, re.I)
+                           for tool, context in (
+                               (r'\bBash\b', r'(?=.*\b(?:Linux|Unix)\b)(?=.*\b(?:deploy\w*|shell|scripting|CI/CD)\b)'),
+                               (r'\bSQLAlchemy\b', r'(?=.*\bPython\b)(?=.*\b(?:databases?|ORM|relational)\b)'),
+                               (r'\b(?:PowerShell|application log analysis)\b',
+                                r'(?=.*\bWindows\b)(?=.*\b(?:troubleshoot\w*|diagnostics|incident\w*)\b)'),
+                               (r'\b(?:MikroTik|FortiGate|Wireshark|TCP/IP|DNS|DHCP)\b',
+                                r'(?=.*\b(?:routers?|switches|routing)\b)(?=.*\b(?:firewalls?|VPN|VLAN)\b)'),
+                           ))
+            eligible = [s for s in eligible if source_scores[s.id] > 0
+                        or (tailoring_level == 1 and s.id in requested) or complements(s)]
 
         from app.services.job_sections import relevance_text
         from app.services.role_focus import target_focus
@@ -313,9 +337,11 @@ class SkillsBank:
 
         def focus_relevance(skill):
             aliases = ' '.join(self.aliases_for(skill))
-            return focus.score(aliases) if focused_role and not requested_only else 0
+            from app.services.role_focus import skill_focus_score
+            return max(focus.score(aliases), skill_focus_score(skill.name, aliases, job_text)) if focused_role and not requested_only else 0
 
         ranked = sorted(eligible, key=lambda skill: (source_scores.get(skill.id, 0),
+            bool(priority_ids and skill.id in priority_ids),
             role_relevance(skill) if focus.evidence_led else 0,
             focus_relevance(skill),
             role_relevance(skill), score(skill)[0], skill.id in requested_order), reverse=True)

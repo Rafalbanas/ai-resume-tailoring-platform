@@ -101,7 +101,12 @@ def _generate_docx_local(
         document.add_paragraph(resume.professional_summary)
     if resume.core_skills:
         document.add_heading("Core Skills", level=1)
-        document.add_paragraph(" • ".join(resume.core_skills))
+        from app.services.resume_editorial import skill_groups
+        for label, skills in skill_groups(resume.core_skills, profile).items():
+            paragraph = document.add_paragraph()
+            if label:
+                paragraph.add_run(label + ': ').bold = True
+            paragraph.add_run(" • ".join(skills))
     if resume.currently_learning:
         document.add_heading("Currently learning", level=1)
         for item in resume.currently_learning:
@@ -139,7 +144,8 @@ def _generate_docx_local(
     if resume.projects:
         document.add_heading("Selected Projects", level=1)
         for item in resume.projects:
-            document.add_heading(item.name, level=2)
+            scope = next((p.context for p in profile.projects if p.name == item.name), '')
+            document.add_heading(item.name + (f' · {scope.capitalize()}' if scope else ''), level=2)
             if item.url:
                 link_paragraph = document.add_paragraph()
                 link_paragraph.paragraph_format.keep_with_next = True

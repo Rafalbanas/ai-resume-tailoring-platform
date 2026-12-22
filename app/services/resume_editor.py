@@ -22,6 +22,16 @@ def _edited_text(value, original):
 
 def apply_resume_edits(resume: TailoredResume, form: Mapping[str, object]) -> TailoredResume:
     draft = deepcopy(resume)
+    if form.get("section_visibility") == "edit":
+        sections = ('summary', 'skills', 'learning', 'languages', 'experience', 'education',
+                    'projects', 'certifications', 'interests')
+        hidden = [name for name in sections if form.get(f'hide_{name}') == 'on']
+        if set(hidden) != set(resume.excluded_sections):
+            if not any(name not in hidden and getattr(resume, field)
+                       for name, field in [('summary', 'professional_summary'), ('experience', 'experience'),
+                                           ('education', 'education'), ('projects', 'projects'), ('skills', 'core_skills')]):
+                raise ValueError('Keep at least one populated CV section visible.')
+            draft.excluded_sections = hidden
     draft.headline = _edited_text(form.get("headline", draft.headline), draft.headline)
     draft.professional_summary = _edited_text(form.get("professional_summary", draft.professional_summary), draft.professional_summary)
     if "core_skills" in form:

@@ -57,6 +57,9 @@ def enqueue_batch(request, spec, csrf_token, client_key, *, job_search=None):
     payload = {'batch': spec.model_dump(mode='json')}
     if job_search is not None:
         payload['job_search'] = job_search
+    # Pin the resolved layout for the worker, but keep the caller's intent
+    # for idempotency: a retry cannot switch from auto to a forced layout.
+    payload['default_layout'] = 'template_name' not in spec.model_fields_set
     key = compute_idempotency_key('batch', client_key=client_key)
     def check_budget():
         try:

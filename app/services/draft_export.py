@@ -6,6 +6,7 @@ import time
 from copy import copy
 from pathlib import Path
 
+from app.services.analysis_refresh import refresh_analysis_context
 from app.services.fact_validator import FactValidator
 from app.services.processing import cpu_work_for_state
 from app.services.summary_confirmation import account_context, confirmation_token, require_confirmation, summary_review
@@ -13,10 +14,32 @@ from app.services.summary_confirmation import account_context, confirmation_toke
 logger = logging.getLogger(__name__)
 
 
+def render_pdf_variants(state, resume, metadata):
+    from io import BytesIO
+    from zipfile import ZIP_DEFLATED, ZipFile
+    state.resource_budget.check_disk()
+    photo = metadata.get('modern_photo_enabled', metadata.get('photo_enabled', False))
+    output = BytesIO()
+    with tempfile.TemporaryDirectory(prefix='.variants-', dir=state.storage.generated_dir) as folder:
+        with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
+            for layout, name in [('modern_sidebar', 'Modern-Sidebar.pdf'), ('ats_classic', 'ATS-Friendly.pdf')]:
+                path = Path(folder) / name
+                guide = dict(metadata.get('layout_guide') or {})
+                if layout == 'ats_classic':
+                    guide['compact_spacing'] = True
+                state.pdf_generator.generate(resume, state.profile, path, guide,
+                    template_name=layout, photo_enabled=layout == 'modern_sidebar' and photo)
+                archive.write(path, name)
+    return output.getvalue()
+
+
 def prepare_draft_export(state, draft_id, *, summary_confirmed='', summary_token='', cv_name='', require_reliable_analysis=False):
     # Re-read and revalidate in the worker too. A queued export cannot borrow a
     # confirmation from another draft/account or export a changed summary.
     job, response = state.storage.load_draft(draft_id)
+    response.analysis = refresh_analysis_context(
+        response.analysis, job, state.profile, state.skills_bank,
+    )
     if require_reliable_analysis and not response.analysis.is_reliable:
         raise ValueError('Analysis is incomplete or unreliable. Review the source and analyze the offer again before exporting.')
     if job.workflow == 'custom' and cv_name.strip():
@@ -32,7 +55,7 @@ def prepare_draft_export(state, draft_id, *, summary_confirmed='', summary_token
     return job, response, validator, result
 
 
-async def export_draft(state, draft_id, *, template_name='ats_classic', summary_confirmed='', summary_token='', cv_name='', require_reliable_analysis=False):
+async def export_draft(state, draft_id, *, template_name='modern_sidebar', summary_confirmed='', summary_token='', cv_name='', require_reliable_analysis=False):
     started = time.perf_counter()
     state.resource_budget.check_disk()
     job, response, validator, result = prepare_draft_export(state, draft_id,

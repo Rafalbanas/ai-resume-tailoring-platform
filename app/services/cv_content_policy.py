@@ -31,7 +31,10 @@ def cv_catalog(profile, job):
             return False
         if entry.kind != "experience" or entry.owner_index is None:
             return True
-        terms = profile.experience[entry.owner_index].cv_fact_conditions.get(entry.text)
+        role = profile.experience[entry.owner_index]
+        from app.services.employment_wording import historical_action
+        terms = next((terms for fact, terms in role.cv_fact_conditions.items()
+                      if (historical_action(fact) if role.ended else fact) == entry.text), None)
         return terms is None or any(
             term.strip() and re.search(r"(?<!\w)" + re.escape(term.strip()) + r"(?!\w)", posting, re.I)
             for term in terms)
@@ -52,6 +55,12 @@ def reviewable_bullet(bullet, profile):
         return False
     catalog = FactCatalog(profile)
     entries = catalog.valid(bullet.source_fact_ids, kind="experience")
+    from app.services.employment_wording import historical_action, unscoped_case
+    if unscoped_case(bullet.text, entries):
+        return False
+    if any(profile.experience[e.owner_index].ended for e in entries if e.owner_index is not None):
+        if historical_action(bullet.text) != bullet.text:
+            return False
     if not entries or any(not catalog.get(i) or catalog.get(i).kind != "experience"
                           for i in bullet.source_fact_ids):
         return False
